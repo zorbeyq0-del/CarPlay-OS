@@ -271,8 +271,8 @@ public class MainActivity extends Activity {
         if(action==MotionEvent.ACTION_DOWN){
             if(heldDown!=null){heldDown.recycle();heldDown=null;}
             intercept=false;startX=e.getX();startY=e.getY();
-            edge=startY<dp(32)?1:cluster.getVisibility()==View.VISIBLE?3:startX<dp(28)?2:0;
-            if((edge==1 || edge==2) && waitingOverlay.getVisibility()!=View.VISIBLE){
+            edge=cluster.getVisibility()==View.VISIBLE?3:startX<dp(28)?2:0;
+            if(edge==2 && waitingOverlay.getVisibility()!=View.VISIBLE){
                 heldDown=MotionEvent.obtain(e);
                 return true;
             }
@@ -280,20 +280,19 @@ public class MainActivity extends Activity {
         if(intercept)return true;
         boolean three=action==MotionEvent.ACTION_POINTER_DOWN && e.getPointerCount()==3;
         float dx=e.getX()-startX,dy=e.getY()-startY;
-        boolean pull=edge==1 && dy>dp(62) && dy>Math.abs(dx);
         boolean slide=(edge==2 && dx>dp(78) || edge==3 && dx< -dp(78)) && Math.abs(dx)>Math.abs(dy);
-        if(three || (action==MotionEvent.ACTION_MOVE && e.getPointerCount()==1 && (pull||slide))){
+        if(three || (action==MotionEvent.ACTION_MOVE && e.getPointerCount()==1 && slide)){
             if(heldDown!=null){heldDown.recycle();heldDown=null;}
             else {
                 MotionEvent cancel=MotionEvent.obtain(e);
                 cancel.setAction(MotionEvent.ACTION_CANCEL);super.dispatchTouchEvent(cancel);cancel.recycle();
             }
             intercept=true;
-            if(three||pull)quickSettings();else togglePanel();
+            if(three)quickSettings();else togglePanel();
             return true;
         }
         if(heldDown!=null){
-            if(action==MotionEvent.ACTION_MOVE && (edge==1?dy>=Math.abs(dx):dx>=Math.abs(dy)))return true;
+            if(action==MotionEvent.ACTION_MOVE && dx>=Math.abs(dy))return true;
             if(action!=MotionEvent.ACTION_CANCEL)super.dispatchTouchEvent(heldDown);
             heldDown.recycle();heldDown=null;edge=0;
         }
@@ -307,7 +306,7 @@ public class MainActivity extends Activity {
         box.setPadding(dp(22),dp(10),dp(22),dp(12));
         ScrollView scroll=new ScrollView(this);scroll.addView(box);
         AlertDialog dialog=new AlertDialog.Builder(this,AlertDialog.THEME_DEVICE_DEFAULT_DARK)
-            .setTitle("Hızlı ayarlar   ·   CarPlay OS 2.2").setView(scroll)
+            .setTitle("Hızlı ayarlar   ·   CarPlay OS 2.2.1").setView(scroll)
             .setPositiveButton("Bitti",null).setNeutralButton("Bağlantı ve ekran",(d,w)->showMenuDialog())
             .setOnDismissListener(d->enterImmersive()).create();
         Button panel=makeButton(cluster.getVisibility()==View.VISIBLE?"CarPlay’e dön":"Araç göstergeleri","#175652");
