@@ -172,6 +172,14 @@ struct SharedState {
 }
 
 fn main() {
+    // The desktop controller owns this pipe. Stop its child even on a UI crash.
+    if std::env::args().any(|arg| arg == "--desktop") {
+        thread::spawn(|| {
+            let mut line = String::new();
+            let _ = std::io::stdin().read_line(&mut line);
+            std::process::exit(0);
+        });
+    }
     let cfg = Config::from_args();
     let started = Instant::now();
     let installer = std::env::args()
@@ -180,7 +188,7 @@ fn main() {
         .and_then(|s| s.parse::<IpAddr>().ok());
 
     println!("==============================================");
-    println!("   CarPlay OS Bridge 2.1 Beta");
+    println!("   CarPlay OS Bridge 2.2 Beta");
     println!("==============================================");
 
     let mapping = loop {
@@ -314,7 +322,7 @@ fn serve_install(mut s: &TcpStream) -> bool {
     {
         let _ = write!(
             s,
-            "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.android.package-archive\r\nContent-Disposition: attachment; filename=CarPlayOS-2.1.apk\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.android.package-archive\r\nContent-Disposition: attachment; filename=CarPlayOS-2.2.apk\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             apk.len()
         );
         let _ = s.write_all(&apk);
@@ -433,6 +441,7 @@ fn run_encoder_loop(state: Arc<SharedState>, quality: u8) {
 }
 
 fn run_status_logger(state: Arc<SharedState>) {
+    let desktop = std::env::args().any(|arg| arg == "--desktop");
     let mut last_frames = 0u64;
     let mut last_source = state
         .mapping
@@ -458,6 +467,9 @@ fn run_status_logger(state: Arc<SharedState>) {
             .load(Ordering::Acquire);
         let source_fps = source.saturating_sub(last_source) / 2;
         last_source = source;
+        if desktop {
+            println!("@status {} {} {clients} {source_fps} {fps}", wp as u8, game as u8);
+        }
 
         if wp != last_wp {
             last_wp = wp;

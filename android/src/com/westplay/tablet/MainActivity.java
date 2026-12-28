@@ -307,7 +307,7 @@ public class MainActivity extends Activity {
         box.setPadding(dp(22),dp(10),dp(22),dp(12));
         ScrollView scroll=new ScrollView(this);scroll.addView(box);
         AlertDialog dialog=new AlertDialog.Builder(this,AlertDialog.THEME_DEVICE_DEFAULT_DARK)
-            .setTitle("Hızlı ayarlar   ·   CarPlay OS 2.1").setView(scroll)
+            .setTitle("Hızlı ayarlar   ·   CarPlay OS 2.2").setView(scroll)
             .setPositiveButton("Bitti",null).setNeutralButton("Bağlantı ve ekran",(d,w)->showMenuDialog())
             .setOnDismissListener(d->enterImmersive()).create();
         Button panel=makeButton(cluster.getVisibility()==View.VISIBLE?"CarPlay’e dön":"Araç göstergeleri","#175652");

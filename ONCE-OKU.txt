@@ -1,4 +1,4 @@
-CARPLAY OS 2.1  |  Topluluk betası
+CARPLAY OS 2.2  |  Windows paneli + Android 2.2  |  Topluluk betası
 
 CarPlay OS için PC'de enes-less tarafından geliştirilen WestPlay kurulu ve açık olmalıdır.
 WestPlay'i indir: https://github.com/enes-less/WestPlay/releases
@@ -10,12 +10,15 @@ KURULUM
 1. ZIP'in tamamını Windows 64 bit bilgisayarında bir klasöre çıkar.
 2. WestPlay'i aç ve ETS2'de kabin ekranının çalıştığından emin ol.
    Geliştirme sırasında WestPlay 3.1.0 kullanıldı. Diğer sürümler uyumsuz olabilir.
-3. PC'de baslat.bat dosyasını aç. Güvenlik duvarı sorarsa yalnızca özel ağa izin ver.
+3. Eski köprü açıksa kapat. CarPlayOS.exe'yi aç ve Köprüyü başlat'a bas.
+   carplay-os-bridge.exe dosyasını aynı klasörde bırak. İkisini ayrı ayrı açma.
+   Güvenlik duvarı sorarsa yalnızca özel ağa izin ver.
 4. CarPlayOS.apk dosyasını Android 8 veya üzeri tabletine kopyala ve kur.
 5. Tableti ve PC'yi aynı güvenilir ev ağına bağla. CarPlay OS'i aç.
-   Otomatik bulamazsa IP / USB Ayarla'ya dokun ve PC konsolundaki IP'yi gir.
+   Otomatik bulamazsa IP / USB Ayarla'ya dokun ve paneldeki PC adresini gir.
    TCP 8787 görüntü ve kontrol, UDP 8786 otomatik bulma içindir.
-6. İşin bitince PC'de durdur.bat dosyasını çalıştır.
+6. Pencereyi küçültürsen aktarım sürer. Kapatırsan panelin başlattığı köprü durur.
+   baslat.bat ve durdur.bat, konsolu tercih edenler için alternatif komutlardır.
 
 Bağlantıda eşleştirme kodu veya şifreleme yok. Aynı ağdaki başka cihazlar
 ekranı görebilir ve kontrol edebilir. Ortak ağlarda çalıştırma, portları internete açma.
@@ -42,6 +45,7 @@ Lisans metni LICENSE dosyasında, bağımlılık bildirimleri Lisanslar klasör�
 Kaynak kodu geliştiriciler içindir. Kullanmak için derleme gerekmez.
 PC için Rust MSVC ile pc-bridge içinde cargo build --release --locked
 çalıştır. Çıktıyı carplay-os-bridge.exe adıyla baslat.bat yanına kopyala.
+Windows panelini derlemek için PowerShell'de .\desktop\build.ps1 çalıştır.
 Android için android/build-apk.ps1 dosyasındaki SDK ve JDK yollarını
 ayarla ve PowerShell ile çalıştır. Bu betik kendi yerel geliştirme anahtarını
 oluşturur. Farklı anahtarla imzalanan APK mevcut kurulumu güncelleyemez.
