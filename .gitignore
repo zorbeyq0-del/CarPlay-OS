@@ -1,0 +1,12 @@
+**/target/
+*.keystore
+*.jks
+*.apk
+*.idsig
+*.exe
+*.log
+*.bak
+*.zip
+.env*
+local.properties
+.idea/

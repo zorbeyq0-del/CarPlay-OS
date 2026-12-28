@@ -1,0 +1,60 @@
+<div align="center">
+  <img src="docs/logo.png" width="148" alt="CarPlay OS logosu">
+  <h1>CarPlay OS</h1>
+  <p>ETS2 kabinindeki WestPlay ekranını Android tabletinden kontrol et.</p>
+  <p><strong>Requires <a href="https://github.com/enes-less/WestPlay">WestPlay</a> by <a href="https://github.com/enes-less">enes-less</a> on your PC.</strong></p>
+  <p><strong>2.1 Beta</strong> · Windows x64 · Android 8+ · Wi-Fi / USB</p>
+</div>
+
+**CarPlay OS’un çalışması için bilgisayarında [enes-less tarafından geliştirilen WestPlay](https://github.com/enes-less/WestPlay) kurulu ve açık olmalı.** WestPlay pakete dahil değildir.
+
+Kabin arayüzünü ve oyun içi haritayı WestPlay sağlar. CarPlay OS bu ekranı Android tabletine aktarır ve dokunuşlarını WestPlay’e iletir. Haritayı iki parmakla yakınlaştırabilir, müziği tabletin ses tuşlarıyla kontrol edebilir ve araç göstergelerine geçebilirsin.
+
+CarPlay OS bağımsız bir topluluk projesidir. Apple veya WestPlay ekibiyle resmî bağlantısı yoktur.
+
+## Kurulum
+
+1. **Releases** bölümündeki `CarPlay-OS-2.1-Beta.zip` dosyasını indir ve tamamını PC'de bir klasöre çıkar.
+2. WestPlay ve ETS2'yi aç. Kabindeki ekranın çalıştığından emin ol. Geliştirmede WestPlay 3.1.0 kullanıldı.
+3. PC'de `baslat.bat` dosyasını çalıştır. Tabletine `CarPlayOS.apk` dosyasını kopyalayıp kur.
+4. Aynı ev ağında **CarPlay OS** uygulamasını aç. Otomatik bağlantı kurulamazsa **IP / USB Ayarla** üzerinden köprü konsolunda yazan PC adresini gir.
+
+USB için Android Platform Tools ve USB hata ayıklama gerekir. PC'de `usb-baglan.bat` çalıştırıp tablette USB modunu seç.
+
+> **Beta ağ erişimi**  
+> Köprü şifreleme veya PIN kullanmaz. Aynı ağdaki cihazlar ekranı görebilir ve kontrol edebilir. Yalnızca güvendiğin bir ağda kullan. TCP 8787 ve UDP 8786 portlarını internete açma. İşin bitince `durdur.bat` ile köprüyü kapat.
+
+## Dokunmatik kontroller
+
+| Hareket | İşlev |
+| --- | --- |
+| Sol kenardan sağa kaydır | Hız, devir, vites, yakıt, menzil ve rota göstergeleri |
+| Gösterge ekranında sola kaydır | Kabin ekranına dön |
+| Üstten aşağı çek veya üç parmakla dokun | Hızlı ayarlar |
+| İki parmağını aç veya kapat | Haritayı yakınlaştır veya uzaklaştır |
+| Ses tuşuna uzun bas | Ayarlardan etkinleştirildiğinde şarkı değiştir |
+
+## Görüntü ve telemetri
+
+- Varsayılan aktarım adaptif JPEG'dir. Keskinleştirme ve gece parlaklığı hızlı ayarlardan yönetilir. Görüntünün ayrıntı düzeyini WestPlay'in paylaştığı kaynak belirler.
+- İsteğe bağlı H.264 aktarımı 1280×720 kaynak, tek tablet, NVIDIA NVENC ve bilgisayarda PATH üzerinden erişilebilen FFmpeg gerektirir.
+- Bazı araçlarda devir, yakıt ve menzil için [SCS SDK Plugin](https://github.com/truckermudgeon/scs-sdk-plugin) v12 gerekir. Köprü desteklenen telemetri alanlarını salt okunur kullanır.
+- **PC’den güncelleme denetle** düğmesi köprünün yanındaki `CarPlayOS.apk` dosyasını kontrol eder. Yeni sürüm indirdiğinde PC'deki dosyaları da güncelle.
+
+## Kaynaktan derleme
+
+Windows'ta Rust MSVC ve Visual Studio C++ araçlarıyla depo kökünden çalıştır.
+
+```powershell
+cargo build --manifest-path pc-bridge/Cargo.toml --release --locked
+Copy-Item pc-bridge/target/release/carplay-os-bridge.exe .
+./android/build-apk.ps1
+```
+
+Android betiği JDK 17+, Android SDK Build Tools 36.0.0 ve android-37.0 platformunu kullanır. Yerel SDK yollarını gerekirse betikte düzenle. İlk derlemede yerel bir geliştirme anahtarı oluşturulur. Başka bir imzayla kurulu bir APK bu anahtarla güncellenemez.
+
+## Katkılar ve lisans
+
+Kabin arayüzü ve oyun entegrasyonu [enes-less/WestPlay](https://github.com/enes-less/WestPlay) projesine aittir. PC köprüsündeki bellek düzeni ve imleç hesapları WestPlay 2.4.1 kaynaklarından uyarlanmıştır. WestPlay ve bu koddan türetilen köprü [GPL-3.0-or-later](LICENSE) kapsamındadır. Bağımlılıkların lisansları dağıtım paketindeki `Lisanslar` klasöründedir.
+
+Sorun bildirirken tablet modelini, Android ve WestPlay sürümlerini, bağlantı türünü ve kullandığın görüntü modunu ekle.
