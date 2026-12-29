@@ -188,7 +188,7 @@ fn main() {
         .and_then(|s| s.parse::<IpAddr>().ok());
 
     println!("==============================================");
-    println!("   CarPlay OS Bridge 2.2 Beta");
+    println!("   CarPlay OS Bridge 2.3 Beta");
     println!("==============================================");
 
     let mapping = loop {
@@ -322,7 +322,7 @@ fn serve_install(mut s: &TcpStream) -> bool {
     {
         let _ = write!(
             s,
-            "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.android.package-archive\r\nContent-Disposition: attachment; filename=CarPlayOS-2.2.apk\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.android.package-archive\r\nContent-Disposition: attachment; filename=CarPlayOS-2.3.apk\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             apk.len()
         );
         let _ = s.write_all(&apk);
@@ -568,7 +568,7 @@ fn handle_client(stream: TcpStream, state: Arc<SharedState>) {
                                 .sharpen
                                 .store(delta & 8 != 0, Ordering::Relaxed);
                             state_reader.force_frame.store(true, Ordering::Release);
-                            commands.store(1 | (delta as u32 & 6), Ordering::Release);
+                            commands.store(1 | (delta as u32 & 22), Ordering::Release);
                             continue;
                         }
                         10 => {
@@ -651,7 +651,16 @@ fn handle_client(stream: TcpStream, state: Arc<SharedState>) {
             } else {
                 data.as_ref().map_or(&[], |x| &x[..])
             };
-            if write_packet(&mut write_stream, 3, flags, 0, 0, bytes).is_err() {
+            // Bit 16 opts into a JSON trip extension following the original 40 bytes.
+            let mut extended = Vec::new();
+            let payload = if mode & 16 != 0 && bytes.len() == 40 && !instruments.trip.is_empty() {
+                extended.extend_from_slice(bytes);
+                extended.extend_from_slice(&instruments.trip);
+                &extended[..]
+            } else {
+                bytes
+            };
+            if write_packet(&mut write_stream, 3, flags, 0, 0, payload).is_err() {
                 break;
             }
         }

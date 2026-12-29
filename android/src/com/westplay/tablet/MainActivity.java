@@ -238,7 +238,7 @@ public class MainActivity extends Activity {
     private void notice(String s){ui.post(()->Toast.makeText(this,s,Toast.LENGTH_SHORT).show());}
 
     private void sendOptions(){
-        int mode=(option("avc")?2:0)|(option("adaptive")?4:0)|(option("sharp")?8:0);
+        int mode=16|(option("avc")?2:0)|(option("adaptive")?4:0)|(option("sharp")?8:0);
         sendInput((byte)9,0,0,(short)mode);
     }
     private void brightness(){
@@ -263,7 +263,7 @@ public class MainActivity extends Activity {
     }
     private void togglePanel(){
         if(cluster.getVisibility()==View.VISIBLE){cluster.setVisibility(View.GONE);return;}
-        cluster.setVisibility(View.VISIBLE);cluster.setTranslationX(-cluster.getWidth());
+        cluster.setVisibility(View.VISIBLE);cluster.setTranslationX(-getWindow().getDecorView().getWidth());
         cluster.animate().translationX(0).setDuration(190).start();
     }
     @Override public boolean dispatchTouchEvent(MotionEvent e){
@@ -306,10 +306,10 @@ public class MainActivity extends Activity {
         box.setPadding(dp(22),dp(10),dp(22),dp(12));
         ScrollView scroll=new ScrollView(this);scroll.addView(box);
         AlertDialog dialog=new AlertDialog.Builder(this,AlertDialog.THEME_DEVICE_DEFAULT_DARK)
-            .setTitle("Hızlı ayarlar   ·   CarPlay OS 2.2.1").setView(scroll)
+            .setTitle("Hızlı ayarlar   ·   CarPlay OS 2.3").setView(scroll)
             .setPositiveButton("Bitti",null).setNeutralButton("Bağlantı ve ekran",(d,w)->showMenuDialog())
             .setOnDismissListener(d->enterImmersive()).create();
-        Button panel=makeButton(cluster.getVisibility()==View.VISIBLE?"CarPlay’e dön":"Araç göstergeleri","#175652");
+        Button panel=makeButton(cluster.getVisibility()==View.VISIBLE?"CarPlay’e dön":"Yol bilgisayarı","#175652");
         panel.setOnClickListener(v->{dialog.dismiss();togglePanel();});box.addView(panel);
         TextView light=new TextView(this);light.setTextColor(Color.WHITE);light.setPadding(0,dp(16),0,0);
         box.addView(light);
@@ -805,7 +805,7 @@ public class MainActivity extends Activity {
                     }
 
                     if(pktType==3){
-                        byte[] sample=Arrays.copyOf(jpegBuf,len==40?40:0);
+                        byte[] sample=Arrays.copyOf(jpegBuf,len>=40 && len<=4096?len:0);
                         ui.post(()->{
                             cluster.read(sample);
                             boolean night=cluster.valid && cluster.night;

@@ -1,6 +1,6 @@
 [package]
 name = "carplay-os-bridge"
-version = "2.2.0"
+version = "2.3.0"
 edition = "2024"
 description = "Streams WestPlay's live D3D11 shared frame to an Android tablet and forwards touch input without modifying WestPlay"
 

@@ -21,6 +21,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f1fe948ff07f4bd06c30984e69f5b4899c516a3ef74f34df92a2df2ab535495"
 
 [[package]]
+name = "carplay-os-bridge"
+version = "2.3.0"
+dependencies = [
+ "image",
+ "serde_json",
+ "windows",
+ "windows-core",
+]
+
+[[package]]
 name = "image"
 version = "0.25.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -158,16 +168,6 @@ name = "unicode-ident"
 version = "1.0.26"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d245f478577f809a851594d02313b640fb437e0bb33866753cff937863096954"
-
-[[package]]
-name = "carplay-os-bridge"
-version = "2.2.0"
-dependencies = [
- "image",
- "serde_json",
- "windows",
- "windows-core",
-]
 
 [[package]]
 name = "windows"

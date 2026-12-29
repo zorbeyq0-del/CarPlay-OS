@@ -19,7 +19,7 @@ using Path = System.IO.Path;
 
 [assembly: AssemblyTitle("CarPlay OS")]
 [assembly: AssemblyProduct("CarPlay OS")]
-[assembly: AssemblyVersion("2.2.0.0")]
+[assembly: AssemblyVersion("2.3.0.0")]
 
 class Desktop {
     readonly Window win;
@@ -152,7 +152,7 @@ class Desktop {
         S("Fps").ValueChanged+=(a,b)=>Refresh();
         S("Quality").ValueChanged+=(a,b)=>Refresh();
         Clear();State("Başlamaya hazır","WestPlay'i açtıktan sonra köprüyü başlat.",pale);Refresh();
-        Log("CarPlay OS 2.2 Beta • Köprü hazır.");
+        Log("CarPlay OS 2.3 Beta • Köprü hazır.");
     }
     void Drawer(bool show){
         Ui<Border>("Drawer").Visibility=show?Visibility.Visible:Visibility.Collapsed;

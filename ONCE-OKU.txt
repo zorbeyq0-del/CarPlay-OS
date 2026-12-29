@@ -1,4 +1,4 @@
-CARPLAY OS 2.2  |  Windows paneli + Android 2.2.1  |  Topluluk betası
+CARPLAY OS 2.3  |  Windows paneli + Android 2.3  |  Topluluk betası
 
 CarPlay OS için PC'de enes-less tarafından geliştirilen WestPlay kurulu ve açık olmalıdır.
 WestPlay'i indir: https://github.com/enes-less/WestPlay/releases
@@ -24,11 +24,11 @@ Bağlantıda eşleştirme kodu veya şifreleme yok. Aynı ağdaki başka cihazla
 ekranı görebilir ve kontrol edebilir. Ortak ağlarda çalıştırma, portları internete açma.
 
 KULLANIM
-Sol kenardan sağa kaydırınca göstergeler açılır. Sola kaydırınca geri dönersin.
+Sol kenardan sağa kaydırınca yol bilgisayarı açılır. Sola kaydırınca geri dönersin.
 Hızlı ayarları açmak için üç parmakla dokun.
 Ses tuşları WestPlay sesini değiştirir. Uzun basarak şarkı değiştirme isteğe bağlıdır.
 H.264 için PC'de FFmpeg ve NVIDIA NVENC gerekir. Sorun yaşarsan JPEG kullan.
-Yakıt, devir ve menzil için uyumlu SCS Telemetry v12 eklentisi gerekebilir.
+Sefer, araç aşınması ve teslimat geçmişi için SCS SDK Plugin v12 gerekir.
 Kablosuz güncelleme kendi PC'ndeki APK'yı kontrol eder. Yeni sürüm geldiğinde
 PC paketini de yenile. Yalnızca güvendiğin kaynaktan gelen güncellemeyi kur.
 

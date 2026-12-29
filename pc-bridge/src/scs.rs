@@ -1,4 +1,4 @@
-//! Read-only SCS SDK plugin v12, scs-telemetry-common.hpp zones 1–5.
+//! Read-only SCS SDK plugin v12, scs-telemetry-common.hpp zones 1–12.
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::CloseHandle;
@@ -12,14 +12,15 @@ struct Sample {
     game: u32,
     values: [u32; 9],
     switches: [u8; 4],
+    trip: serde_json::Value,
 }
 
 fn read() -> Option<Sample> {
     // Acquire a fresh view per dashboard tick so we never keep a stopped
-    // game's mapping alive. All offsets below are within the first 1640 bytes.
+    // game's mapping alive. All offsets below are within the first 4400 bytes.
     unsafe {
         let handle = OpenFileMappingW(FILE_MAP_READ.0, false, w!(r"Local\SCSTelemetry")).ok()?;
-        let view = MapViewOfFile(handle, FILE_MAP_READ, 0, 0, 1640);
+        let view = MapViewOfFile(handle, FILE_MAP_READ, 0, 0, 4400);
         let _ = CloseHandle(handle);
         if view.Value.is_null() {
             return None;
@@ -32,7 +33,29 @@ fn read() -> Option<Sample> {
         if byte(0) == 1 && word(40) == 12 {
             for _ in 0..3 {
                 let time = clock();
+                // v12: only the listed scalars and 64-byte UTF-8 labels cross the network.
+                let f = |n| f32::from_bits(word(n));
+                let label = |slot| {
+                    let raw: Vec<u8> = (0..64).map(|i| byte(2300usize + slot * 64usize + i))
+                        .take_while(|b| *b != 0).collect();
+                    String::from_utf8_lossy(&raw).into_owned()
+                };
                 let sample = Sample {
+                    trip: serde_json::json!({
+                        "now":word(64), "deadline":word(88), "planned":word(100),
+                        "start":word(444), "end":word(448), "rest":word(500) as i32,
+                        "capacity":f(704), "adCap":f(712), "mass":f(748),
+                        "air":f(992), "avg":f(1004), "ad":f(1012),
+                        "temp":f(1024), "volt":f(1028), "odo":f(1056),
+                        "engine":f(1036), "gearbox":f(1040), "cabin":f(1044),
+                        "chassis":f(1048), "wheels":f(1052), "damage":f(1468),
+                        "brand":label(1usize), "model":label(3usize), "cargo":label(5usize),
+                        "to":label(7usize), "toFirm":label(9usize),
+                        "from":label(11usize), "fromFirm":label(13usize),
+                        "job":byte(4300)==1, "delivered":byte(4303)==1,
+                        "xp":word(640) as i32, "paid":(*base.add(4208).cast::<AtomicU64>()).load(Ordering::Acquire) as i64,
+                        "finalDamage":f(1456), "km":f(1460)
+                    }),
                     time,
                     game: word(52),
                     values: [948, 952, 508, 1000, 1008, 1060, 1064, 1068, 64].map(word),
@@ -53,10 +76,12 @@ fn read() -> Option<Sample> {
 pub struct Instruments {
     last: Option<(u64, Instant)>,
     active: bool,
+    pub trip: Vec<u8>,
 }
 
 impl Instruments {
     pub fn merge(&mut self, game: u32, west: Option<[u8; 40]>) -> Option<[u8; 40]> {
+        self.trip.clear();
         let Some(s) = read().filter(|s| s.game == game && s.time != 0) else {
             self.last = None;
             self.active = false;
@@ -95,6 +120,7 @@ impl Instruments {
         if !self.active {
             println!("[Gösterge] SCS v12: {rpm:.0} dev/dk | {fuel:.1} L | {range:.0} km");
         }
+        self.trip = serde_json::to_vec(&s.trip).unwrap_or_default();
         self.active = true;
         Some(data)
     }

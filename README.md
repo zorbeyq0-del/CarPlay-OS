@@ -3,7 +3,7 @@
   <h1>CarPlay OS</h1>
   <p>ETS2 kabinindeki WestPlay ekranını Android tabletinden kontrol et.</p>
   <p><strong>Requires <a href="https://github.com/enes-less/WestPlay">WestPlay</a> by <a href="https://github.com/enes-less">enes-less</a> on your PC.</strong></p>
-  <p><strong>Windows 2.2 Beta · Android 2.2.1</strong> · Windows x64 · Android 8+ · Wi-Fi / USB</p>
+  <p><strong>Windows 2.3 Beta · Android 2.3</strong> · Windows x64 · Android 8+ · Wi-Fi / USB</p>
 </div>
 
 **CarPlay OS’un çalışması için bilgisayarında [enes-less tarafından geliştirilen WestPlay](https://github.com/enes-less/WestPlay) kurulu ve açık olmalı.** WestPlay pakete dahil değildir.
@@ -16,10 +16,10 @@ CarPlay OS bağımsız bir topluluk projesidir. Apple veya WestPlay ekibiyle res
 
 ## Kurulum
 
-1. [CarPlay-OS-2.2.1-Beta.zip](https://github.com/zorbeyq0-del/CarPlay-OS/releases/download/v2.2.1-beta/CarPlay-OS-2.2.1-Beta.zip) dosyasını indir ve tamamını PC'de bir klasöre çıkar.
+1. [CarPlay-OS-2.3-Beta.zip](https://github.com/zorbeyq0-del/CarPlay-OS/releases/download/v2.3.0-beta/CarPlay-OS-2.3-Beta.zip) paketinin tamamını bilgisayarında yeni bir klasöre çıkar.
 2. WestPlay ve ETS2'yi aç. Kabindeki ekranın çalıştığından emin ol. Geliştirmede WestPlay 3.1.0 kullanıldı.
-3. Eski köprüyü kapat. PC'de `CarPlayOS.exe` dosyasını açıp **Köprüyü başlat** düğmesine bas. `carplay-os-bridge.exe` aynı klasörde kalmalı. Önceki tablet sürümü çalışmaya devam eder. Üstten kaydırma düzeltmesi için [Android 2.2.1 APK’sını](https://github.com/zorbeyq0-del/CarPlay-OS/releases/download/v2.2.1-beta/CarPlayOS.apk) mevcut uygulamanın üzerine kur.
-4. Tabletine `CarPlayOS.apk` dosyasını kur ve aynı ev ağında **CarPlay OS** uygulamasını aç. Otomatik bağlantı kurulamazsa **IP / USB Ayarla** üzerinden paneldeki PC adresini gir.
+3. Eski köprüyü kapat. PC'de `CarPlayOS.exe` dosyasını açıp **Köprüyü başlat** düğmesine bas. `carplay-os-bridge.exe` aynı klasörde kalmalı. Yol bilgisayarı için PC köprüsünü ve APK dosyasını birlikte güncelle.
+4. Tabletine [CarPlayOS.apk](https://github.com/zorbeyq0-del/CarPlay-OS/releases/download/v2.3.0-beta/CarPlayOS.apk) dosyasını kur ve aynı ev ağında **CarPlay OS** uygulamasını aç. Otomatik bağlantı kurulamazsa **IP / USB Ayarla** üzerinden paneldeki PC adresini gir.
 
 Windows panelinde **Kaynak FPS** WestPlay'in kare sayacını, **Kodlanan FPS** ise köprünün işlediği kareleri gösterir. Tabletin çizim hızını uygulamanın FPS göstergesinden izleyebilirsin. Ayar değişiklikleri çalışırken kaydedilirse köprü yeniden başlar. Pencereyi küçültünce aktarım sürer, kapatınca durur.
 
@@ -32,11 +32,20 @@ USB için Android Platform Tools ve USB hata ayıklama gerekir. PC'de `usb-bagla
 
 | Hareket | İşlev |
 | --- | --- |
-| Sol kenardan sağa kaydır | Hız, devir, vites, yakıt, menzil ve rota göstergeleri |
+| Sol kenardan sağa kaydır | Yol bilgisayarı · Özet, Yolculuk, Araç, Geçmiş |
 | Gösterge ekranında sola kaydır | Kabin ekranına dön |
 | Üç parmakla dokun | Hızlı ayarlar |
 | İki parmağını aç veya kapat | Haritayı yakınlaştır veya uzaklaştır |
 | Ses tuşuna uzun bas | Ayarlardan etkinleştirildiğinde şarkı değiştir |
+
+## Yol bilgisayarı
+
+![Emülatörde örnek sefer](docs/trip.png)
+
+Sol kenardan sağa kaydırarak aç, sola kaydırarak kapat. Üç parmakla hızlı ayarlara ulaşabilirsin.
+Yük, rota şehirleri, parça aşınması, mola ve teslimat bilgileri için PC’de [SCS SDK Plugin v12](https://github.com/truckermudgeon/scs-sdk-plugin) gerekir. Eklenti pakete dahil değildir. Temel veriler modunda yalnızca WestPlay'in verdiği bilgiler görünür.
+İlerleme ve varış tahminidir. Tır görseli temsilidir. Grafik, oyun tarafından bildirilen ortalama tüketimi iki saniye aralıklarla örnekler.
+Bağlıyken alınan son 50 teslimat bu tablette tutulur. Özet sekmesinde teslimat sonucu 15 saniye görüntülenir.
 
 ## Görüntü ve telemetri
 
