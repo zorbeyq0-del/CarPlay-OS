@@ -11,7 +11,7 @@ final class VideoDecoder implements AutoCloseable {
     private final Thread output;
     private volatile boolean stop, broken;
     private volatile long lastOutput;
-    VideoDecoder(TextureView view) throws Exception {
+    VideoDecoder(TextureView view, java.util.function.BooleanSupplier covered) throws Exception {
         if(!view.isAvailable()) throw new IllegalStateException("Yüzey hazır değil");
         surface=new Surface(view.getSurfaceTexture());
         MediaCodec opened=null;
@@ -29,11 +29,16 @@ final class VideoDecoder implements AutoCloseable {
         output=new Thread(()->{
             MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();
             try {
+                long lastRendered=0;
                 while(!stop){
                     int i=codec.dequeueOutputBuffer(info,20000);
                     if(i>=0){
-                        codec.releaseOutputBuffer(i,true);
-                        lastOutput=System.nanoTime();
+                        // Decode all reference frames, but limit surface updates under the dashboard.
+                        long now=System.nanoTime();
+                        boolean render=!covered.getAsBoolean() || lastRendered==0 || now-lastRendered>=200_000_000L;
+                        codec.releaseOutputBuffer(i,render);
+                        if(render)lastRendered=now;
+                        lastOutput=now;
                     }
                 }
             } catch(RuntimeException e){broken=true;}

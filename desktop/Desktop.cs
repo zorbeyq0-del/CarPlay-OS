@@ -19,7 +19,7 @@ using Path = System.IO.Path;
 
 [assembly: AssemblyTitle("CarPlay OS")]
 [assembly: AssemblyProduct("CarPlay OS")]
-[assembly: AssemblyVersion("2.3.0.0")]
+[assembly: AssemblyVersion("2.4.0.0")]
 
 class Desktop {
     readonly Window win;
@@ -105,6 +105,13 @@ class Desktop {
             var logo=BitmapFrame.Create(stream,BitmapCreateOptions.None,BitmapCacheOption.OnLoad);
             Ui<Image>("Logo").Source=logo;win.Icon=logo;
         }
+        using(var stream=assembly.GetManifestResourceStream("trip.png"))
+            Ui<Image>("ScreenImage").Source=BitmapFrame.Create(stream,BitmapCreateOptions.None,BitmapCacheOption.OnLoad);
+        for(int i=0;i<pages.Length;i++){
+            int tab=i;
+            Btn("Nav"+i).Click+=(s,e)=>Navigate(tab);
+        }
+        Navigate(0);
         var layout=Ui<Grid>("Layout");
         var aurora=Ui<Grid>("Aurora");
         double w=layout.Width,h=layout.Height;
@@ -124,7 +131,7 @@ class Desktop {
         Btn("Min").Click+=(a,b)=>win.WindowState=WindowState.Minimized;
         win.Closing+=(a,b)=>{closing=true;Stop(false);};
         win.PreviewKeyDown+=(a,b)=>{if(b.Key==Key.Escape)Drawer(false);};
-        Btn("Logs").Click+=(a,b)=>Drawer(Ui<Border>("Drawer").Visibility!=Visibility.Visible);
+        Btn("Logs").Click+=(a,b)=>Drawer(selected!=3);
         Btn("Back").Click+=(a,b)=>Drawer(false);
         Btn("Toggle").Click+=(a,b)=>{if(child==null)Start();else Stop(false);};
         Btn("Reset").Click+=(a,b)=>{S("Fps").Value=45;S("Quality").Value=92;};
@@ -152,17 +159,80 @@ class Desktop {
         S("Fps").ValueChanged+=(a,b)=>Refresh();
         S("Quality").ValueChanged+=(a,b)=>Refresh();
         Clear();State("Başlamaya hazır","WestPlay'i açtıktan sonra köprüyü başlat.",pale);Refresh();
-        Log("CarPlay OS 2.3 Beta • Köprü hazır.");
+        Log("CarPlay OS 2.4.0 Beta • Köprü hazır.");
     }
+    readonly string[] pages={"Connect","Display","Setup","Drawer","About"};
+    readonly string[] colors={"#781AC6EE","#877989FF","#790CD2AC","#69FAA663","#7AB381FE"};
+    readonly string[] captions={"","Yol bilgisayarı önizlemesi","Tablet ve bilgisayar aynı ağda olmalı.","Son 120 kayıt","CarPlay OS  •  2.4.0 Beta"};
+    int selected=-1,previous;
     void Drawer(bool show){
-        Ui<Border>("Drawer").Visibility=show?Visibility.Visible:Visibility.Collapsed;
-        if(show)Ui<TextBox>("LogText").ScrollToEnd();
+        if(show)Navigate(3);else if(selected==3)Navigate(previous);
+    }
+    void Navigate(int index){
+        if(index==selected)return;
+        bool motion=SystemParameters.ClientAreaAnimation && selected>=0;
+        if(index==3)previous=selected;
+        selected=index;
+        var move=(TranslateTransform)Ui<Border>("Selection").RenderTransform;
+        double start=move.Y;
+        move.Y=index*58;
+        move.BeginAnimation(TranslateTransform.YProperty,motion?new DoubleAnimation(start,index*58,TimeSpan.FromMilliseconds(360)){
+            EasingFunction=new CubicEase{EasingMode=EasingMode.EaseInOut}
+        }:null);
+        var tint=(GradientStop)win.FindName("Tint");
+        Color from=tint.Color;
+        Color to=(Color)ColorConverter.ConvertFromString(colors[index]);
+        tint.Color=to;
+        tint.BeginAnimation(GradientStop.ColorProperty,motion?new ColorAnimation(from,to,TimeSpan.FromMilliseconds(540)):null);
+        for(int i=0;i<pages.Length;i++){
+            var b=Btn("Nav"+i);
+            b.FontWeight=i==index?FontWeights.SemiBold:FontWeights.Normal;
+            b.Foreground=i==index?Brushes.RoyalBlue:Ui<Grid>("Layout").TryFindResource("Ink") as Brush;
+            var page=Ui<FrameworkElement>(pages[i]);
+            bool active=i==index;
+            page.IsHitTestVisible=active;
+            page.IsEnabled=active;
+            if(!active && page.Visibility!=Visibility.Visible)continue;
+            if(active)page.Visibility=Visibility.Visible;
+            double opacity=active?1:0;
+            var fade=new DoubleAnimation(active?0:page.Opacity,opacity,TimeSpan.FromMilliseconds(active?330:145)){
+                BeginTime=TimeSpan.FromMilliseconds(active?155:0)
+            };
+            int slot=i;
+            if(!active)fade.Completed+=(s,e)=>{if(selected!=slot)page.Visibility=Visibility.Collapsed;};
+            page.Opacity=motion?0:opacity;
+            page.BeginAnimation(UIElement.OpacityProperty,motion?fade:null);
+            if(!motion && !active)page.Visibility=Visibility.Collapsed;
+            if(active && motion){
+                var blur=new System.Windows.Media.Effects.BlurEffect{Radius=9};
+                var host=Ui<Grid>("Pages");
+                host.Effect=blur;
+                var focus=new DoubleAnimation(9,0,TimeSpan.FromMilliseconds(400)){BeginTime=TimeSpan.FromMilliseconds(130)};
+                focus.Completed+=(s,e)=>{if(host.Effect==blur)host.Effect=null;};
+                blur.BeginAnimation(System.Windows.Media.Effects.BlurEffect.RadiusProperty,focus);
+                var lift=new TranslateTransform();
+                page.RenderTransform=lift;
+                lift.BeginAnimation(TranslateTransform.YProperty,new DoubleAnimation(14,0,TimeSpan.FromMilliseconds(460)){
+                    EasingFunction=new CubicEase{EasingMode=EasingMode.EaseOut}
+                });
+            }
+        }
+        if(index==3)RenderLog();
+        Txt("Caption").Text=captions[index];
+        Ui<Viewbox>("LiveArt").Visibility=index==0 || index==3?Visibility.Visible:Visibility.Collapsed;
+        Ui<Border>("ScreenArt").Visibility=index==1 || index==2?Visibility.Visible:Visibility.Collapsed;
+        Ui<Image>("MarkArt").Visibility=index==4?Visibility.Visible:Visibility.Collapsed;
+        if(motion)Reveal(Ui<Grid>("Preview"),true);
     }
     void Log(string text){
         if(history.Count>=120)history.Dequeue();
         history.Enqueue(DateTime.Now.ToString("HH:mm:ss")+"   "+text);
-        var l=Ui<TextBox>("LogText");l.Text=string.Join(Environment.NewLine,history);
-        if(l.IsVisible)l.ScrollToEnd();
+        if(Ui<Border>("Drawer").Visibility==Visibility.Visible)RenderLog();
+    }
+    void RenderLog(){
+        var l=Ui<TextBox>("LogText");
+        l.Text=string.Join(Environment.NewLine,history);
+        l.ScrollToEnd();
     }
     void State(string title,string detail,Brush color){
         Txt("TitleText").Text=title;Txt("Hint").Text=detail;Ui<Ellipse>("Beacon").Fill=color;
@@ -181,6 +251,7 @@ class Desktop {
         int f=(int)S("Fps").Value,q=(int)S("Quality").Value;
         Txt("FpsText").Text=f+" FPS";Txt("QualityText").Text=q+" / 95";
         bool running=child!=null, dirty=f!=fps || q!=quality;
+        Txt("BridgeLabel").Text=stopping?"Durduruluyor…":running?"Çalışıyor":"Hazır";
         Btn("Apply").IsEnabled=dirty && !stopping;
         Btn("Apply").Content=running?"Kaydet ve yeniden başlat":"Ayarları kaydet";
         Txt("Advice").Text=running && dirty?"Yeni ayarlar uygulanırken tablet kısa süreliğine yeniden bağlanır.":"Daha yüksek değerler ağ kullanımını artırır. JPEG kalitesi H.264 modunu etkilemez.";
@@ -242,7 +313,12 @@ class Desktop {
     void Line(string line){
         if(line.StartsWith("@status ")){
             var t=line.Split(' ');
-            if(t.Length!=6 || !int.TryParse(t[3],out clients))return;
+            int count,source,encoded;
+            if(t.Length!=6 || (t[1]!="0" && t[1]!="1") || (t[2]!="0" && t[2]!="1")
+                || !int.TryParse(t[3],out count) || count<0
+                || !int.TryParse(t[4],out source) || source<0
+                || !int.TryParse(t[5],out encoded) || encoded<0)return;
+            clients=count;
             bool host=t[1]=="1",game=t[2]=="1";
             Artwork(!host?Stage.West:clients>0?Stage.Truck:Stage.Tablet,game);
             Badge("Wp",host?"Çalışıyor":"Bekleniyor",host);

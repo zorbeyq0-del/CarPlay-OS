@@ -37,7 +37,7 @@ impl RawFrame {
             return;
         }
         scratch.resize(w * h, 0);
-        for (y, p) in scratch.iter_mut().zip(self.rgb.chunks_exact(3)) {
+        for (y, p) in scratch.iter_mut().zip(self.rgb.as_chunks::<3>().0) {
             *y = ((p[0] as u16 + 2 * p[1] as u16 + p[2] as u16) / 4) as u8;
         }
         for row in 1..h - 1 {
@@ -223,16 +223,16 @@ impl FrameReader {
         if self.ensure_device(wanted_luid).is_err() {
             return None;
         }
-        if generation != self.generation || self.shared.is_none() {
-            if self.open_shared(generation).is_err() {
-                // Retry on the next adapter (default) if plugin LUID didn't match WestPlay's GPU
-                if wanted_luid.is_some() && self.ensure_device(None).is_ok() {
-                    if self.open_shared(generation).is_err() {
-                        return None;
-                    }
-                } else {
+        if (generation != self.generation || self.shared.is_none())
+            && self.open_shared(generation).is_err()
+        {
+            // Retry on the next adapter (default) if plugin LUID didn't match WestPlay's GPU
+            if wanted_luid.is_some() && self.ensure_device(None).is_ok() {
+                if self.open_shared(generation).is_err() {
                     return None;
                 }
+            } else {
+                return None;
             }
         }
 

@@ -3,7 +3,7 @@
   <h1>CarPlay OS</h1>
   <p>ETS2 kabinindeki WestPlay ekranını Android tabletinden kontrol et.</p>
   <p><strong>Requires <a href="https://github.com/enes-less/WestPlay">WestPlay</a> by <a href="https://github.com/enes-less">enes-less</a> on your PC.</strong></p>
-  <p><strong>Windows 2.3 Beta · Android 2.3</strong> · Windows x64 · Android 8+ · Wi-Fi / USB</p>
+  <p><strong>Windows 2.4.0 Beta · Android 2.4.0</strong> · Windows x64 · Android 8+ · Wi-Fi / USB</p>
 </div>
 
 **CarPlay OS’un çalışması için bilgisayarında [enes-less tarafından geliştirilen WestPlay](https://github.com/enes-less/WestPlay) kurulu ve açık olmalı.** WestPlay pakete dahil değildir.
@@ -16,10 +16,10 @@ CarPlay OS bağımsız bir topluluk projesidir. Apple veya WestPlay ekibiyle res
 
 ## Kurulum
 
-1. [CarPlay-OS-2.3-Beta.zip](https://github.com/zorbeyq0-del/CarPlay-OS/releases/download/v2.3.0-beta/CarPlay-OS-2.3-Beta.zip) paketinin tamamını bilgisayarında yeni bir klasöre çıkar.
+1. `CarPlay-OS-2.4.0-Beta.zip` paketinin tamamını bilgisayarında yeni bir klasöre çıkar.
 2. WestPlay ve ETS2'yi aç. Kabindeki ekranın çalıştığından emin ol. Geliştirmede WestPlay 3.1.0 kullanıldı.
 3. Eski köprüyü kapat. PC'de `CarPlayOS.exe` dosyasını açıp **Köprüyü başlat** düğmesine bas. `carplay-os-bridge.exe` aynı klasörde kalmalı. Yol bilgisayarı için PC köprüsünü ve APK dosyasını birlikte güncelle.
-4. Tabletine [CarPlayOS.apk](https://github.com/zorbeyq0-del/CarPlay-OS/releases/download/v2.3.0-beta/CarPlayOS.apk) dosyasını kur ve aynı ev ağında **CarPlay OS** uygulamasını aç. Otomatik bağlantı kurulamazsa **IP / USB Ayarla** üzerinden paneldeki PC adresini gir.
+4. Tabletine paketteki `CarPlayOS.apk` dosyasını kur ve aynı ev ağında **CarPlay OS** uygulamasını aç. Otomatik bağlantı kurulamazsa **IP / USB Ayarla** üzerinden paneldeki PC adresini gir.
 
 Windows panelinde **Kaynak FPS** WestPlay'in kare sayacını, **Kodlanan FPS** ise köprünün işlediği kareleri gösterir. Tabletin çizim hızını uygulamanın FPS göstergesinden izleyebilirsin. Ayar değişiklikleri çalışırken kaydedilirse köprü yeniden başlar. Pencereyi küçültünce aktarım sürer, kapatınca durur.
 

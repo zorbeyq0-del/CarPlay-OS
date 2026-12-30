@@ -1,4 +1,4 @@
-CARPLAY OS 2.3  |  Windows paneli + Android 2.3  |  Topluluk betası
+CARPLAY OS 2.4.0  |  Windows paneli + Android 2.4.0  |  Topluluk betası
 
 CarPlay OS için PC'de enes-less tarafından geliştirilen WestPlay kurulu ve açık olmalıdır.
 WestPlay'i indir: https://github.com/enes-less/WestPlay/releases

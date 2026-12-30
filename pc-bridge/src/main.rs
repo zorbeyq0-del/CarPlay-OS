@@ -127,11 +127,16 @@ impl Broadcast {
         }
     }
 
-    fn publish(&self, frame: EncodedFrame) {
+    fn publish(&self, frame: EncodedFrame) -> Vec<u8> {
         let mut guard = self.latest.lock().unwrap_or_else(|e| e.into_inner());
-        *guard = Some(frame);
+        let previous = guard.replace(frame);
         self.version.fetch_add(1, Ordering::Release);
         self.notify.notify_all();
+        drop(guard);
+        // A slow writer may still own the old image. Only reuse unshared buffers.
+        previous
+            .and_then(|f| Arc::try_unwrap(f.jpeg).ok())
+            .unwrap_or_default()
     }
 
     fn wait_next(
@@ -188,7 +193,7 @@ fn main() {
         .and_then(|s| s.parse::<IpAddr>().ok());
 
     println!("==============================================");
-    println!("   CarPlay OS Bridge 2.3 Beta");
+    println!("   CarPlay OS Bridge {} Beta", env!("CARGO_PKG_VERSION"));
     println!("==============================================");
 
     let mapping = loop {
@@ -316,13 +321,15 @@ fn serve_install(mut s: &TcpStream) -> bool {
             break;
         }
     }
-    if buf.starts_with(b"GET /tablet.apk HTTP/1.")
+    if buf[..used].windows(4).any(|b| b == b"\r\n\r\n")
+        && buf[..used].starts_with(b"GET /tablet.apk HTTP/1.")
         && let Ok(path) = std::env::current_exe()
         && let Ok(apk) = std::fs::read(path.with_file_name("CarPlayOS.apk"))
     {
         let _ = write!(
             s,
-            "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.android.package-archive\r\nContent-Disposition: attachment; filename=CarPlayOS-2.3.apk\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.android.package-archive\r\nContent-Disposition: attachment; filename=CarPlayOS-{}.apk\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            env!("CARGO_PKG_VERSION"),
             apk.len()
         );
         let _ = s.write_all(&apk);
@@ -330,6 +337,16 @@ fn serve_install(mut s: &TcpStream) -> bool {
         let _ = s.write_all(b"HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
     }
     true
+}
+
+fn capture_requested<T>(request: &AtomicBool, poll: impl FnOnce(bool) -> Option<T>) -> Option<T> {
+    let force = request.swap(false, Ordering::AcqRel);
+    let frame = poll(force);
+    // A busy keyed mutex must not consume a one-shot refresh on a static map.
+    if force && frame.is_none() {
+        request.store(true, Ordering::Release);
+    }
+    frame
 }
 
 fn run_capture_loop(state: Arc<SharedState>, max_fps: u32) {
@@ -379,8 +396,9 @@ fn run_capture_loop(state: Arc<SharedState>, max_fps: u32) {
             thread::sleep(min_interval - elapsed);
         }
 
-        let force = state.force_frame.swap(false, Ordering::AcqRel);
-        if let Some(mut raw) = reader.poll(&state.mapping, force, &mut rgb_buf) {
+        if let Some(mut raw) = capture_requested(&state.force_frame, |force| {
+            reader.poll(&state.mapping, force, &mut rgb_buf)
+        }) {
             if state.sharpen.load(Ordering::Relaxed) {
                 raw.enhance(&mut rgb_buf);
             }
@@ -423,17 +441,16 @@ fn run_encoder_loop(state: Arc<SharedState>, quality: u8) {
             )
             .is_ok()
         {
-            state.broadcast.publish(EncodedFrame {
-                jpeg: Arc::new(jpeg_buf.clone()),
+            let byte_count = jpeg_buf.len();
+            jpeg_buf = state.broadcast.publish(EncodedFrame {
+                jpeg: Arc::new(jpeg_buf),
                 page_width: raw.page_width.min(u16::MAX as u32) as u16,
                 page_height: raw.page_height.min(u16::MAX as u32) as u16,
             });
             if state.frames_sent.fetch_add(1, Ordering::Release) == 0 {
                 println!(
                     "[Görüntü] İlk kare hazır ({}x{}, {} bayt JPEG).",
-                    raw.crop_width,
-                    raw.crop_height,
-                    jpeg_buf.len()
+                    raw.crop_width, raw.crop_height, byte_count
                 );
             }
         }
@@ -468,7 +485,10 @@ fn run_status_logger(state: Arc<SharedState>) {
         let source_fps = source.saturating_sub(last_source) / 2;
         last_source = source;
         if desktop {
-            println!("@status {} {} {clients} {source_fps} {fps}", wp as u8, game as u8);
+            println!(
+                "@status {} {} {clients} {source_fps} {fps}",
+                wp as u8, game as u8
+            );
         }
 
         if wp != last_wp {
@@ -628,6 +648,7 @@ fn handle_client(stream: TcpStream, state: Arc<SharedState>) {
     let mut failed = false;
     let mut last_dash = Instant::now() - Duration::from_secs(1);
     let mut instruments = scs::Instruments::default();
+    let mut extended = Vec::new();
     let mut last_update = Instant::now() - Duration::from_secs(15);
     let mut adjust = Instant::now();
     let mut waited = Duration::ZERO;
@@ -652,7 +673,7 @@ fn handle_client(stream: TcpStream, state: Arc<SharedState>) {
                 data.as_ref().map_or(&[], |x| &x[..])
             };
             // Bit 16 opts into a JSON trip extension following the original 40 bytes.
-            let mut extended = Vec::new();
+            extended.clear();
             let payload = if mode & 16 != 0 && bytes.len() == 40 && !instruments.trip.is_empty() {
                 extended.extend_from_slice(bytes);
                 extended.extend_from_slice(&instruments.trip);
@@ -838,10 +859,10 @@ fn run_discovery_beacon(tcp_port: u16) {
     let mut last_broadcast = Instant::now() - Duration::from_secs(5);
 
     loop {
-        if let Ok((n, src)) = socket.recv_from(&mut buf) {
-            if buf[..n].starts_with(b"WESTPLAY_FIND") {
-                let _ = socket.send_to(msg.as_bytes(), src);
-            }
+        if let Ok((n, src)) = socket.recv_from(&mut buf)
+            && buf[..n].starts_with(b"WESTPLAY_FIND")
+        {
+            let _ = socket.send_to(msg.as_bytes(), src);
         }
         if last_broadcast.elapsed() >= Duration::from_secs(1) {
             last_broadcast = Instant::now();
@@ -853,25 +874,84 @@ fn run_discovery_beacon(tcp_port: u16) {
 fn print_local_ips(port: u16) {
     // Best-effort local IP detection via UDP connect trick (no packet sent)
     if let Ok(sock) = UdpSocket::bind("0.0.0.0:0") {
-        if sock.connect("192.168.1.1:80").is_ok() {
-            if let Ok(addr) = sock.local_addr() {
-                if let IpAddr::V4(ip) = addr.ip() {
-                    if !ip.is_loopback() {
-                        println!("[Ağ] Bilgisayar IP: {}  (Port: {})", ip, port);
-                        return;
-                    }
-                }
-            }
+        if sock.connect("192.168.1.1:80").is_ok()
+            && let Ok(addr) = sock.local_addr()
+            && let IpAddr::V4(ip) = addr.ip()
+            && !ip.is_loopback()
+        {
+            println!("[Ağ] Bilgisayar IP: {}  (Port: {})", ip, port);
+            return;
         }
-        if sock.connect("8.8.8.8:80").is_ok() {
-            if let Ok(addr) = sock.local_addr() {
-                println!("[Ağ] Bilgisayar IP: {}  (Port: {})", addr.ip(), port);
-                return;
-            }
+        if sock.connect("8.8.8.8:80").is_ok()
+            && let Ok(addr) = sock.local_addr()
+        {
+            println!("[Ağ] Bilgisayar IP: {}  (Port: {})", addr.ip(), port);
+            return;
         }
     }
     println!(
         "[Ağ] Dinleme portu: {} (ipconfig komutuyla yerel IP'nizi görebilirsiniz)",
         port
     );
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use super::*;
+
+    #[test]
+    fn retry_busy_refresh_and_keep_concurrent_request() {
+        let flag = AtomicBool::new(true);
+        assert_eq!(
+            capture_requested(&flag, |force| {
+                assert!(force);
+                None::<u8>
+            }),
+            None
+        );
+        assert_eq!(
+            capture_requested(&flag, |force| {
+                assert!(force);
+                flag.store(true, Ordering::Release);
+                Some(7)
+            }),
+            Some(7)
+        );
+        assert_eq!(capture_requested(&flag, Some), Some(true));
+        assert_eq!(capture_requested(&flag, Some), Some(false));
+    }
+
+    #[test]
+    fn recycle_only_after_last_writer_releases_image() {
+        let b = Broadcast::new();
+        let image = |v| EncodedFrame {
+            jpeg: Arc::new(vec![v; 128]),
+            page_width: 1280,
+            page_height: 720,
+        };
+        b.publish(image(1));
+        let (version, held, ..) = b.wait_next(0, Duration::ZERO).unwrap();
+        assert!(b.publish(image(2)).is_empty());
+        let mut reused = b.publish(image(3));
+        assert_eq!(reused, vec![2; 128]);
+        reused.fill(4);
+        assert_eq!(held.as_slice(), &[1; 128]);
+        let (last, latest, ..) = b.wait_next(version, Duration::ZERO).unwrap();
+        assert_eq!(latest.as_slice(), &[3; 128]);
+        assert!(b.wait_next(last, Duration::ZERO).is_none());
+    }
+
+    #[test]
+    fn tcp_packet_boundaries_and_disconnect() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut tx = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut rx, _) = listener.accept().unwrap();
+        rx.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        write_packet(&mut tx, PKT_FRAME, 31, 1280, 720, &[9, 8, 7]).unwrap();
+        write_packet(&mut tx, PKT_STATUS, 28, 0, 0, &[]).unwrap();
+        tx.shutdown(std::net::Shutdown::Write).unwrap();
+        let mut bytes = Vec::new();
+        rx.read_to_end(&mut bytes).unwrap();
+        assert_eq!(&bytes,b"WPT1\x01\x1f\x05\x00\x02\xd0\0\0\0\0\0\x03\x09\x08\x07WPT1\x02\x1c\0\0\0\0\0\0\0\0\0\0");
+    }
 }

@@ -18,7 +18,7 @@ try {
     } finally {$bw.Dispose()}
     $null=New-Item -ItemType Directory -Path $OutputDir -Force
     $exe=Join-Path $OutputDir 'CarPlayOS.exe'
-    & "$fx\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 "/win32icon:$ico" "/out:$exe" "/resource:$logo,logo.png" "/resource:$PSScriptRoot\westplay.png,westplay.png" "/resource:$PSScriptRoot\Main.xaml,Main.xaml" "/r:$fx\WPF\PresentationFramework.dll" "/r:$fx\WPF\PresentationCore.dll" "/r:$fx\WPF\WindowsBase.dll" "/r:$fx\System.Xaml.dll" "$PSScriptRoot\Desktop.cs"
+    & "$fx\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 "/win32icon:$ico" "/out:$exe" "/resource:$logo,logo.png" "/resource:$PSScriptRoot\westplay.png,westplay.png" "/resource:$PSScriptRoot\..\docs\trip.png,trip.png" "/resource:$PSScriptRoot\Main.xaml,Main.xaml" "/r:$fx\WPF\PresentationFramework.dll" "/r:$fx\WPF\PresentationCore.dll" "/r:$fx\WPF\WindowsBase.dll" "/r:$fx\System.Xaml.dll" "$PSScriptRoot\Desktop.cs"
     if($LASTEXITCODE -ne 0){throw 'CarPlay OS derlenemedi.'}
     Write-Output $exe
 } finally {

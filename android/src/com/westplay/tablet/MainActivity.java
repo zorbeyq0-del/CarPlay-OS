@@ -45,7 +45,6 @@ import android.widget.Toast;
 
 import java.io.BufferedInputStream;
 import java.io.DataInputStream;
-import java.io.DataOutputStream;
 import java.io.IOException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
@@ -84,17 +83,18 @@ public class MainActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
 
     private CarPlaySurfaceView surfaceView;
-    private LinearLayout waitingOverlay;
-    private TextView waitingTitle;
-    private TextView waitingSubtitle;
+    private CategoryView waitingOverlay;
     private TextView fpsBadge;
     private Button menuBtn;
 
-    private String targetHost = "";
-    private int targetPort = DEFAULT_PORT;
+    private volatile String targetHost = "";
+    private volatile boolean automatic;
+    private volatile int targetPort = DEFAULT_PORT;
     private volatile boolean fillScreen = true;
     private volatile boolean remoteVolume;
     private volatile boolean extensions;
+    private volatile boolean panelVisible;
+    private volatile boolean waitingRequested;
     private Cluster cluster;
     private TextureView video;
     private boolean dark, trackSent, intercept;
@@ -119,19 +119,21 @@ public class MainActivity extends Activity {
 
     private volatile Socket activeSocket = null;
     private volatile Thread netThread = null;
-    private Thread senderThread = null;
+    private volatile Thread senderThread = null;
     private final BlockingQueue<InputPacket> inputQueue = new LinkedBlockingQueue<>(256);
 
     private long fpsWindowStart = 0;
     private int fpsCounter = 0;
 
     private static final class InputPacket {
+        final Socket session;
         final byte kind;
         final float nx;
         final float ny;
         final short delta;
 
-        InputPacket(byte kind, float nx, float ny, short delta) {
+        InputPacket(Socket session,byte kind, float nx, float ny, short delta) {
+            this.session=session;
             this.kind = kind;
             this.nx = nx;
             this.ny = ny;
@@ -153,6 +155,7 @@ public class MainActivity extends Activity {
 
         prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         targetHost = prefs.getString(KEY_HOST, "");
+        automatic = targetHost.isEmpty();
         targetPort = prefs.getInt(KEY_PORT, DEFAULT_PORT);
         fillScreen = prefs.getBoolean(KEY_FILL, true);
         showFps = prefs.getBoolean(KEY_SHOW_FPS, false);
@@ -262,7 +265,16 @@ public class MainActivity extends Activity {
         surfaceView.updateDstRect(pageWidth,pageHeight);
     }
     private void togglePanel(){
-        if(cluster.getVisibility()==View.VISIBLE){cluster.setVisibility(View.GONE);return;}
+        if(cluster.getVisibility()==View.VISIBLE){
+            panelVisible=false;
+            cluster.animate().cancel();
+            cluster.setAlpha(1f);
+            cluster.setVisibility(View.GONE);
+            // Ask the bridge for a fresh frame even if the map is stationary.
+            if(connected.get() && extensions)sendOptions();
+            return;
+        }
+        panelVisible=true;
         cluster.setVisibility(View.VISIBLE);cluster.setTranslationX(-getWindow().getDecorView().getWidth());
         cluster.animate().translationX(0).setDuration(190).start();
     }
@@ -272,16 +284,18 @@ public class MainActivity extends Activity {
             if(heldDown!=null){heldDown.recycle();heldDown=null;}
             intercept=false;startX=e.getX();startY=e.getY();
             edge=cluster.getVisibility()==View.VISIBLE?3:startX<dp(28)?2:0;
-            if(edge==2 && waitingOverlay.getVisibility()!=View.VISIBLE){
+            if(waitingOverlay.getVisibility()==View.VISIBLE)edge=0;
+            if(edge==2){
                 heldDown=MotionEvent.obtain(e);
                 return true;
             }
         }
         if(intercept)return true;
+        if(action==MotionEvent.ACTION_POINTER_DOWN)edge=0;
         boolean three=action==MotionEvent.ACTION_POINTER_DOWN && e.getPointerCount()==3;
         float dx=e.getX()-startX,dy=e.getY()-startY;
         boolean slide=(edge==2 && dx>dp(78) || edge==3 && dx< -dp(78)) && Math.abs(dx)>Math.abs(dy);
-        if(three || (action==MotionEvent.ACTION_MOVE && e.getPointerCount()==1 && slide)){
+        if(three || ((action==MotionEvent.ACTION_MOVE || action==MotionEvent.ACTION_UP) && e.getPointerCount()==1 && slide)){
             if(heldDown!=null){heldDown.recycle();heldDown=null;}
             else {
                 MotionEvent cancel=MotionEvent.obtain(e);
@@ -299,54 +313,92 @@ public class MainActivity extends Activity {
         return super.dispatchTouchEvent(e);
     }
     @Override public void onBackPressed(){
+        if(waitingOverlay.getVisibility()==View.VISIBLE && waitingOverlay.home())return;
         if(cluster.getVisibility()==View.VISIBLE)togglePanel();else quickSettings();
     }
     private void quickSettings(){
-        LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(22),dp(10),dp(22),dp(12));
-        ScrollView scroll=new ScrollView(this);scroll.addView(box);
-        AlertDialog dialog=new AlertDialog.Builder(this,AlertDialog.THEME_DEVICE_DEFAULT_DARK)
-            .setTitle("Hızlı ayarlar   ·   CarPlay OS 2.3").setView(scroll)
-            .setPositiveButton("Bitti",null).setNeutralButton("Bağlantı ve ekran",(d,w)->showMenuDialog())
-            .setOnDismissListener(d->enterImmersive()).create();
-        Button panel=makeButton(cluster.getVisibility()==View.VISIBLE?"CarPlay’e dön":"Yol bilgisayarı","#175652");
-        panel.setOnClickListener(v->{dialog.dismiss();togglePanel();});box.addView(panel);
-        TextView light=new TextView(this);light.setTextColor(Color.WHITE);light.setPadding(0,dp(16),0,0);
-        box.addView(light);
-        SeekBar bar=new SeekBar(this);bar.setMax(100);
-        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
-            public void onProgressChanged(SeekBar b,int n,boolean user){
-                light.setText(n==0?"Parlaklık · Sistem":"Parlaklık · %"+n);
-                if(user){prefs.edit().putInt("light",n).apply();brightness();}
-            }
-            public void onStartTrackingTouch(SeekBar b){}
-            public void onStopTrackingTouch(SeekBar b){}
-        });
-        int level=prefs.getInt("light",0);light.setText("Parlaklık · Sistem");bar.setProgress(level);box.addView(bar);
-        String[][] switches={{"night","Farlar ve oyun saatine göre karart"},{"haptic","Dokunma titreşimi"},
-            {"tracks","Ses tuşuna uzun basınca şarkı değiştir"},{"sharp","Kenarları keskinleştir"},
-            {"adaptive","JPEG kalitesini ağa göre ayarla"},{"avc","H.264 · NVIDIA ile aktarım"}};
-        for(String[] item:switches){
-            Switch sw=new Switch(this);sw.setText(item[1]);sw.setTextColor(Color.WHITE);
-            sw.setMinHeight(dp(50));sw.setChecked(option(item[0]));box.addView(sw);
-            sw.setOnCheckedChangeListener((button,on)->{
-                prefs.edit().putBoolean(item[0],on).apply();
-                if(item[0].equals("avc")){dialog.dismiss();restartNetworking();}
-                else if(item[0].equals("night"))brightness();
-                else if(extensions && connected.get())sendOptions();
+        if(waitingOverlay.getVisibility()==View.VISIBLE){waitingOverlay.select(1);return;}
+        android.app.Dialog dialog=new android.app.Dialog(this,android.R.style.Theme_Material_Light_NoActionBar_Fullscreen);
+        CategoryView settings=new CategoryView(this,null,this::settingsPage,dialog::dismiss);
+        dialog.setContentView(settings);
+        dialog.setOnDismissListener(d->enterImmersive());
+        dialog.show();
+        dialog.getWindow().setLayout(-1,-1);
+        dialog.getWindow().getDecorView().setSystemUiVisibility(getWindow().getDecorView().getSystemUiVisibility());
+    }
+    private void settingsPage(CategoryView page,int tab){
+        if(tab==0){
+            page.note((connected.get()?"PC bağlı · "+targetHost+":"+targetPort:"PC bekleniyor")+
+                "\nWestPlay "+(westplayAlive?"açık":"kapalı")+"  ·  Oyun "+(gameAlive?"açık":"kapalı"));
+            page.action("Bağlantı ayarları",()->{page.dismiss();showConnectionDialog();});
+            page.action("Yeniden bağlan",()->{page.dismiss();restartNetworking();});
+            page.action("Otomatik bul",()->{page.dismiss();saveTarget("",DEFAULT_PORT);restartNetworking();});
+            page.action("USB modu",()->{page.dismiss();saveTarget("127.0.0.1",DEFAULT_PORT);restartNetworking();});
+        }else if(tab==1){
+            int level=prefs.getInt("light",0);
+            TextView light=page.note(level==0?"Parlaklık · Sistem":"Parlaklık · %"+level);
+            SeekBar bar=new SeekBar(new android.view.ContextThemeWrapper(this,android.R.style.Theme_Material_Light));bar.setMax(100);bar.setProgress(level);
+            bar.setProgressTintList(android.content.res.ColorStateList.valueOf(0xff118af3));
+            bar.setThumbTintList(android.content.res.ColorStateList.valueOf(0xff1268cb));
+            bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+                public void onProgressChanged(SeekBar b,int n,boolean user){
+                    light.setText(n==0?"Parlaklık · Sistem":"Parlaklık · %"+n);
+                    if(user){prefs.edit().putInt("light",n).apply();brightness();}
+                }
+                public void onStartTrackingTouch(SeekBar b){}
+                public void onStopTrackingTouch(SeekBar b){}
             });
-        }
-        Button update=makeButton("PC’den güncelleme denetle","#334155");
-        update.setOnClickListener(v->{
+            page.row(bar,55);
+            page.toggle("Tam ekran",fillScreen,on->{
+                fillScreen=on;prefs.edit().putBoolean(KEY_FILL,on).apply();
+                surfaceView.redrawLast();fitVideo();
+            });
+            page.toggle("FPS göstergesi",showFps,on->{
+                showFps=on;prefs.edit().putBoolean(KEY_SHOW_FPS,on).apply();
+                fpsBadge.setVisibility(on?View.VISIBLE:View.GONE);
+            });
+            preference(page,"night","Farlar ve oyun saatine göre karart");
+            preference(page,"sharp","Kenarları keskinleştir");
+            preference(page,"adaptive","JPEG kalitesini ağa göre ayarla");
+            preference(page,"avc","H.264 · NVIDIA ile aktarım");
+        }else if(tab==2){
+            page.action(panelVisible?"CarPlay’e dön":"Yol bilgisayarı",()->{
+                if(waitingOverlay.getVisibility()==View.VISIBLE){notice("Önce PC’ye bağlan.");return;}
+                page.dismiss();togglePanel();
+            });
+            preference(page,"haptic","Dokunma titreşimi");
+            preference(page,"tracks","Ses tuşuna uzun basınca şarkı değiştir");
+            page.action("İmleci sıfırla",()->{
+                if(!connected.get()){notice("Önce PC’ye bağlan.");return;}
+                sendInput(INPUT_RESET,0,0,(short)0);notice("İmleç sıfırlandı");
+            });
+            page.note("Menü için üç parmakla dokun. Yol bilgisayarını açmak için sol kenardan sağa kaydır.");
+        }else if(tab==3){
+            page.note("1   PC’de WestPlay ve CarPlay OS’u aç. Köprüyü başlat.");
+            page.note("2   Tableti aynı ağa bağla. Bağlantı bölümünde Otomatik bul’u seç.");
+            page.note("3   PC bulunamazsa IP ile bağlan’ı seçip bilgisayarın adresini gir.");
+            page.action("USB kurulumu ve bağlantı yardımı",this::showGuide);
+        }else{
+            page.note("CarPlay OS 2.4.0 Beta\nETS2 ve ATS için Android tablet ekranı.");
+            page.note("Kabin ekranı ve harita enes-less tarafından geliştirilen WestPlay’e aittir. CarPlay OS bağımsız bir topluluk projesidir.");
+            page.action("PC’den güncelleme denetle",()->{
             if(!extensions||!connected.get()){notice("Önce güncel PC köprüsüne bağlan.");return;}
-            dialog.dismiss();lastUpdateRequest=android.os.SystemClock.elapsedRealtime();
+            page.dismiss();lastUpdateRequest=android.os.SystemClock.elapsedRealtime();
             sendInput((byte)10,0,0,(short)0);
             notice("PC’deki sürüm kontrol ediliyor…");
             ui.postDelayed(()->{if(lastUpdateRequest!=0 && android.os.SystemClock.elapsedRealtime()-lastUpdateRequest>=15000){
                 lastUpdateRequest=0;notice("PC yanıt vermedi. Yeniden dene.");
             }},15100);
         });
-        box.addView(update);dialog.show();
+        }
+    }
+    private void preference(CategoryView page,String key,String label){
+        page.toggle(label,option(key),on->{
+            prefs.edit().putBoolean(key,on).apply();
+            if(key.equals("avc")){page.dismiss();restartNetworking();}
+            else if(key.equals("night"))brightness();
+            else if(extensions && connected.get())sendOptions();
+        });
     }
     private void receiveUpdate(byte[] data,int len){
         try {
@@ -381,79 +433,13 @@ public class MainActivity extends Activity {
         root.addView(video,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
         cluster=new Cluster(this);
         root.addView(cluster,new FrameLayout.LayoutParams(-1,-1));
-        // Waiting / Connecting overlay
-        waitingOverlay = new LinearLayout(this);
-        waitingOverlay.setOrientation(LinearLayout.VERTICAL);
-        waitingOverlay.setGravity(Gravity.CENTER);
-        waitingOverlay.setBackgroundColor(Color.parseColor("#E60A0C10"));
-        int pad = dp(32);
-        waitingOverlay.setPadding(pad, pad, pad, pad);
-
-        TextView brand = new TextView(this);
-        brand.setText("CarPlay OS");
-        brand.setTextColor(Color.WHITE);
-        brand.setTextSize(30);
-        brand.setTypeface(Typeface.DEFAULT_BOLD);
-        brand.setGravity(Gravity.CENTER);
-        waitingOverlay.addView(brand);
-
-        waitingTitle = new TextView(this);
-        waitingTitle.setText("Bilgisayar aranıyor...");
-        waitingTitle.setTextColor(Color.parseColor("#CBD5E1"));
-        waitingTitle.setTextSize(17);
-        waitingTitle.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        tp.topMargin = dp(12);
-        waitingOverlay.addView(waitingTitle, tp);
-
-        waitingSubtitle = new TextView(this);
-        waitingSubtitle.setText("PC'de baslat.bat dosyasını ve WestPlay'i çalıştırın.\nTablet ve PC aynı Wi-Fi'da olmalı veya USB ile bağlanın.");
-        waitingSubtitle.setTextColor(Color.parseColor("#64748B"));
-        waitingSubtitle.setTextSize(13);
-        waitingSubtitle.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        sp.topMargin = dp(8);
-        waitingOverlay.addView(waitingSubtitle, sp);
-
-        LinearLayout btnRow = new LinearLayout(this);
-        btnRow.setOrientation(LinearLayout.HORIZONTAL);
-        btnRow.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams brp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        brp.topMargin = dp(24);
-
-        Button autoBtn = makeButton("Otomatik Bul", "#2563EB");
-        autoBtn.setOnClickListener(v -> {
-            targetHost = "";
-            prefs.edit().putString(KEY_HOST, "").apply();
-            restartNetworking();
-        });
-        btnRow.addView(autoBtn);
-
-        Button ipBtn = makeButton("IP / USB Ayarla", "#334155");
-        LinearLayout.LayoutParams ipLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        ipLp.leftMargin = dp(12);
-        ipBtn.setOnClickListener(v -> showConnectionDialog());
-        btnRow.addView(ipBtn, ipLp);
-
-        Button usbBtn = makeButton("USB (127.0.0.1)", "#0F766E");
-        LinearLayout.LayoutParams usbLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        usbLp.leftMargin = dp(12);
-        usbBtn.setOnClickListener(v -> {
-            saveTarget("127.0.0.1", DEFAULT_PORT);
-            restartNetworking();
-        });
-        btnRow.addView(usbBtn, usbLp);
-
-        waitingOverlay.addView(btnRow, brp);
-        root.addView(waitingOverlay, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-        ));
+        ConnectionView home = new ConnectionView(this,
+                () -> {saveTarget("", DEFAULT_PORT); restartNetworking();},
+                this::showConnectionDialog,
+                () -> {saveTarget("127.0.0.1", DEFAULT_PORT); restartNetworking();},
+                this::showGuide);
+        waitingOverlay=new CategoryView(this,home,this::settingsPage,null);
+        root.addView(waitingOverlay, new FrameLayout.LayoutParams(-1,-1));
 
         // Optional FPS badge
         fpsBadge = new TextView(this);
@@ -489,7 +475,7 @@ public class MainActivity extends Activity {
         menuBtn.setVisibility(View.GONE);
         LinearLayout splash=new LinearLayout(this);
         splash.setOrientation(LinearLayout.VERTICAL);
-        splash.setBackgroundColor(0xff061020);
+        splash.setBackgroundColor(0xffe4f5ff);
         android.widget.ImageView mark=new android.widget.ImageView(this);
         mark.setImageResource(R.drawable.carplay_logo);
         splash.addView(mark,new LinearLayout.LayoutParams(dp(156),dp(156)));
@@ -523,8 +509,9 @@ public class MainActivity extends Activity {
         return Math.round(v * getResources().getDisplayMetrics().density);
     }
 
-    private void saveTarget(String host, int port) {
+    private synchronized void saveTarget(String host, int port) {
         targetHost = host.trim();
+        automatic = targetHost.isEmpty();
         targetPort = port;
         prefs.edit()
                 .putString(KEY_HOST, targetHost)
@@ -573,6 +560,32 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    private void glassDialog(AlertDialog dialog) {
+        dialog.setOnDismissListener(d -> enterImmersive());
+        dialog.show();
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                new int[]{0xfffcfeff,0xffe1f4ff});
+        bg.setCornerRadius(dp(26));
+        bg.setStroke(dp(1),Color.WHITE);
+        dialog.getWindow().setBackgroundDrawable(bg);
+        for(int id:new int[]{-1,-2,-3}){
+            Button button=dialog.getButton(id);
+            button.setAllCaps(false);
+            button.setTextColor(0xff1268cb);
+        }
+    }
+
+    private void showGuide() {
+        glassDialog(new AlertDialog.Builder(this,AlertDialog.THEME_DEVICE_DEFAULT_LIGHT)
+                .setTitle("Nasıl bağlanırım?")
+                .setMessage("1. PC’de WestPlay ve CarPlay OS’u aç. Köprüyü başlat.\n\n"
+                        +"2. Tableti PC ile aynı ağa bağla. Otomatik bul’a dokun.\n\n"
+                        +"3. PC bulunamazsa IP ile bağlan’ı seç ve PC panelinde görünen adresi gir.\n\n"
+                        +"USB için tableti kabloyla bağla, PC’de usb-baglan.bat dosyasını çalıştır ve USB modunu seç.")
+                .setPositiveButton("Tamam",null).create());
+    }
+
     private void showConnectionDialog() {
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
@@ -580,27 +593,38 @@ public class MainActivity extends Activity {
         layout.setPadding(p, dp(10), p, dp(10));
 
         TextView hint = new TextView(this);
-        hint.setText("Bilgisayar IP adresi (boş bırakırsanız otomatik aranır)\nUSB için: 127.0.0.1");
-        hint.setTextColor(Color.parseColor("#CBD5E1"));
+        hint.setText("PC adresi · Otomatik arama için boş bırak");
+        hint.setTextColor(Color.parseColor("#405D78"));
         hint.setTextSize(13);
         layout.addView(hint);
 
-        EditText hostInput = new EditText(this);
-        hostInput.setHint("örn: 192.168.1.25 veya 127.0.0.1");
+        EditText hostInput = new EditText(new android.view.ContextThemeWrapper(this, android.R.style.Theme_Material_Light));
+        hostInput.setTextColor(0xff112c48);
+        hostInput.setHintTextColor(0xff58728a);
+        hostInput.setHint("192.168.1.25");
         hostInput.setText(targetHost);
         hostInput.setSingleLine(true);
         layout.addView(hostInput);
 
-        EditText portInput = new EditText(this);
+        EditText portInput = new EditText(new android.view.ContextThemeWrapper(this, android.R.style.Theme_Material_Light));
+        TextView portLabel = new TextView(this);
+        portLabel.setText("Port");
+        portLabel.setTextSize(13);
+        portLabel.setTextColor(0xff405D78);
+        portLabel.setPadding(0,dp(8),0,0);
+        layout.addView(portLabel);
+        portInput.setTextColor(0xff112c48);
         portInput.setHint("Port (8787)");
         portInput.setInputType(InputType.TYPE_CLASS_NUMBER);
         portInput.setText(String.valueOf(targetPort));
         portInput.setSingleLine(true);
         layout.addView(portInput);
 
-        new AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+        ScrollView scroll=new ScrollView(this);
+        scroll.addView(layout);
+        glassDialog(new AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_LIGHT)
                 .setTitle("Bağlantı Ayarları")
-                .setView(layout)
+                .setView(scroll)
                 .setPositiveButton("Bağlan", (d, w) -> {
                     String h = hostInput.getText().toString().trim();
                     int port = DEFAULT_PORT;
@@ -620,11 +644,12 @@ public class MainActivity extends Activity {
                 })
                 .setNegativeButton("İptal", (d, w) -> enterImmersive())
                 .setOnCancelListener(d -> enterImmersive())
-                .show();
+                .create());
     }
 
-    private void startNetworking() {
+    private synchronized void startNetworking() {
         if (running.getAndSet(true)) return;
+        waitingRequested=false;
 
         senderThread = new Thread(this::senderLoop, "wp-sender");
         senderThread.start();
@@ -633,10 +658,14 @@ public class MainActivity extends Activity {
         netThread.start();
     }
 
-    private void stopNetworking() {
+    private synchronized void stopNetworking() {
         ui.removeCallbacks(reconnect);
+        surfaceView.clearGesture();
+        if(heldDown!=null){heldDown.recycle();heldDown=null;}
+        edge=0;
         video.setAlpha(0f);
         extensions=false;
+        remoteVolume=false;
         running.set(false);
         connected.set(false);
         closeActiveSocket();
@@ -669,12 +698,17 @@ public class MainActivity extends Activity {
     }
 
     private void sendInput(byte kind, float nx, float ny, short delta) {
-        if (!connected.get()) return;
+        enqueueInput(activeSocket, kind, nx, ny, delta);
+    }
+
+    private boolean enqueueInput(Socket session, byte kind, float nx, float ny, short delta) {
+        if (session==null || session!=activeSocket || !connected.get()) return false;
+        // Leave space to release a pressed pointer even during a stalled write.
+        if (kind!=INPUT_UP && kind!=INPUT_RESET && inputQueue.remainingCapacity()<=1) return false;
         if (kind == INPUT_MOVE && inputQueue.size() > 8) {
-            // Avoid building move lag
-            return;
+            return false;
         }
-        inputQueue.offer(new InputPacket(kind, nx, ny, delta));
+        return inputQueue.offer(new InputPacket(session,kind, nx, ny, delta));
     }
 
     private void senderLoop() {
@@ -684,11 +718,12 @@ public class MainActivity extends Activity {
         packet[2] = CLIENT_MAGIC[2];
         packet[3] = CLIENT_MAGIC[3];
 
-        while (running.get()) {
+        while (running.get() && Thread.currentThread()==senderThread) {
+            Socket s=null;
             try {
                 InputPacket p = inputQueue.take();
-                Socket s = activeSocket;
-                if (s == null || s.isClosed()) continue;
+                s = p.session;
+                if (s != activeSocket || s.isClosed() || Thread.currentThread()!=senderThread) continue;
 
                 packet[4] = p.kind;
                 packet[5] = 0;
@@ -706,15 +741,22 @@ public class MainActivity extends Activity {
                 packet[15] = (byte) p.delta;
 
                 synchronized (s) {
-                    DataOutputStream out = new DataOutputStream(s.getOutputStream());
-                    out.write(packet);
-                    out.flush();
+                    s.getOutputStream().write(packet);
                 }
             } catch (InterruptedException e) {
                 break;
             } catch (Exception ignored) {
-                closeActiveSocket();
+                // A late write failure must never close a replacement connection.
+                if(s!=null)try{s.close();}catch(IOException closeFailure){}
             }
+        }
+    }
+
+    private void showConnecting(String host,int port) {
+        if("127.0.0.1".equals(host)) {
+            setWaiting("USB bekleniyor…", "Tableti kabloyla PC’ye bağla ve PC’de\nusb-baglan.bat dosyasını çalıştır.");
+        } else {
+            setWaiting("Bağlantı kuruluyor…", host + ":" + port + "\nPC’de köprünün açık olduğundan emin ol.");
         }
     }
 
@@ -728,36 +770,46 @@ public class MainActivity extends Activity {
             int port = targetPort;
 
             if (host == null || host.isEmpty()) {
-                setWaiting("Bilgisayar aranıyor...", "PC'de baslat.bat çalışıyorsa otomatik bağlanacaktır.");
-                String[] found = discoverPc();
+                setWaiting("Bilgisayar aranıyor…", "PC’de CarPlay OS’u açıp köprüyü başlat.\nİki cihaz da aynı Wi-Fi ağına bağlı olmalı.");
+                InetSocketAddress found = discoverPc();
                 if (!running.get() || netThread != owner) break;
                 if (found != null) {
-                    host = found[0];
-                    port = Integer.parseInt(found[1]);
-                    targetHost = host;
-                    targetPort = port;
+                    host = found.getAddress().getHostAddress();
+                    port = found.getPort();
+                    synchronized(this){
+                        if(netThread!=owner || !automatic)break;
+                        targetHost = host;
+                        targetPort = port;
+                    }
                 } else {
                     sleepQuiet(600);
                     continue;
                 }
             }
 
-            setWaiting("Bağlanılıyor: " + host + ":" + port, "Bağlantı kuruluyor...");
+            showConnecting(host,port);
             Socket socket = null;
             try {
                 socket = new Socket();
                 socket.setTcpNoDelay(true);
+                synchronized(this){
+                    if(!running.get() || netThread!=owner)break;
+                    activeSocket=socket;
+                }
                 socket.connect(new InetSocketAddress(host, port), 2500);
                 if (!running.get() || netThread != owner) break;
                 socket.setSoTimeout(5000);
-                activeSocket = socket;
-                remoteVolume = false;
-                connected.set(true);
-                inputQueue.clear();
+                synchronized(this){
+                    if(!running.get() || netThread!=owner || activeSocket!=socket)break;
+                    inputQueue.clear();
+                    remoteVolume=false;
+                    connected.set(true);
+                }
+                final Socket session=socket;
                 fpsWindowStart = System.currentTimeMillis();
                 fpsCounter = 0;
 
-                setWaiting("WestPlay bekleniyor...", "PC bağlantısı kuruldu. WestPlay uygulamasını başlatın.");
+                setWaiting("WestPlay bekleniyor…", "PC bağlantısı kuruldu. WestPlay uygulamasını başlatın.");
 
                 DataInputStream in = new DataInputStream(new BufferedInputStream(socket.getInputStream(), 256 * 1024));
                 byte[] header = new byte[16];
@@ -765,9 +817,11 @@ public class MainActivity extends Activity {
 
                 extensions=false;
                 VideoDecoder decoder=null;
+                long lastJpeg=0;
                 try {
                 while (running.get() && netThread == owner && !socket.isClosed()) {
                     in.readFully(header);
+                    if(netThread!=owner || !running.get())break;
                     if (header[0] != 'W' || header[1] != 'P' || header[2] != 'T' || header[3] != '1') {
                         throw new IOException("Bad packet magic");
                     }
@@ -804,9 +858,11 @@ public class MainActivity extends Activity {
                         in.readFully(jpegBuf, 0, len);
                     }
 
+                    if(netThread!=owner || !running.get())break;
                     if(pktType==3){
                         byte[] sample=Arrays.copyOf(jpegBuf,len>=40 && len<=4096?len:0);
                         ui.post(()->{
+                            if(netThread!=owner || activeSocket!=session)return;
                             cluster.read(sample);
                             boolean night=cluster.valid && cluster.night;
                             if(dark!=night){dark=night;brightness();}
@@ -819,14 +875,14 @@ public class MainActivity extends Activity {
                     } else if(pktType==6){
                         prefs.edit().putBoolean("avc",false).apply();
                         if(decoder!=null){decoder.close();decoder=null;}
-                        ui.post(()->video.setAlpha(0f));
+                        ui.post(()->{if(activeSocket==session)video.setAlpha(0f);});
                         notice("PC kodlayıcısı hazır değil. JPEG etkin.");
                     } else if ((pktType == PKT_FRAME || pktType==5) && len > 0) {
                         if(pktType==5){
                             try {
                                 if(decoder==null){
-                                    decoder=new VideoDecoder(video);
-                                    ui.post(()->{fitVideo();video.setAlpha(1f);});
+                                    decoder=new VideoDecoder(video, () -> panelVisible && extensions);
+                                    ui.post(()->{if(activeSocket==session){fitVideo();video.setAlpha(1f);}});
                                 }
                                 decoder.feed(jpegBuf,len);
                             } catch(Exception failure){
@@ -834,7 +890,21 @@ public class MainActivity extends Activity {
                                 notice("H.264 açılamadı. JPEG ile bağlanılıyor.");
                                 throw failure;
                             }
-                        } else surfaceView.renderJpeg(jpegBuf, len, pw, ph);
+                        } else {
+                            // Also support a stream switching formats without a type 6 notice.
+                            if(decoder!=null){
+                                decoder.close();
+                                decoder=null;
+                                ui.post(()->{if(activeSocket==session)video.setAlpha(0f);});
+                                lastJpeg=0;
+                            }
+                            // JPEG frames are independent. Always acknowledge, even while covered.
+                            long now=android.os.SystemClock.elapsedRealtime();
+                            if(!panelVisible || !extensions || now-lastJpeg>=200){
+                                surfaceView.renderJpeg(jpegBuf,len,pw,ph);
+                                lastJpeg=now;
+                            }
+                        }
                         if ((flags & 8) != 0) {
                             synchronized (socket) {
                                 socket.getOutputStream().write(receipt);
@@ -844,7 +914,7 @@ public class MainActivity extends Activity {
                         tickFps();
                     } else if (pktType == PKT_STATUS) {
                         if (!westplayAlive) {
-                            setWaiting("WestPlay bekleniyor...", "PC'ye bağlandı. WestPlay'i başlatın.");
+                            setWaiting("WestPlay bekleniyor…", "PC'ye bağlandı. WestPlay'i başlatın.");
                         } else {
                             hideWaiting();
                         }
@@ -852,19 +922,35 @@ public class MainActivity extends Activity {
                 }
                 } finally {
                     if(decoder!=null)decoder.close();
-                    if(netThread==owner)ui.post(()->video.setAlpha(0f));
+                    ui.post(()->{if(netThread==owner)video.setAlpha(0f);});
                 }
             } catch (Exception e) {
-                if (netThread != owner) break;
-                connected.set(false);
-                closeActiveSocket();
+                // Never let a failed connection tear down its replacement.
+                synchronized(this){
+                    if (netThread != owner) break;
+                    // Retry an established session once, then rediscover a changed LAN address.
+                    if (automatic && !connected.get()) {
+                        targetHost = "";
+                        targetPort = DEFAULT_PORT;
+                    }
+                    connected.set(false);
+                    if(activeSocket==socket)activeSocket=null;
+                    remoteVolume=false;
+                    extensions=false;
+                }
+                if(socket!=null)try{socket.close();}catch(IOException ignored){}
                 if (running.get()) {
                     android.util.Log.w("CarPlayOS", "Görüntü bağlantısı kesildi", e);
-                    setWaiting("Bağlantı koptu", "Yeniden bağlanılıyor • " + e.getClass().getSimpleName());
+                    showConnecting(host,port);
                     sleepQuiet(200);
                 }
             } finally {
-                if (netThread == owner) connected.set(false);
+                synchronized(this){
+                    if(netThread==owner){
+                        connected.set(false);
+                        if(activeSocket==socket)activeSocket=null;
+                    }
+                }
                 if (socket != null) {
                     try {
                         socket.close();
@@ -875,14 +961,25 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String[] discoverPc() {
+    private static int discoveryPort(String message) {
+        String prefix="WESTPLAY_TABLET:";
+        if (!message.startsWith(prefix)) return -1;
+        try {
+            int port=Integer.parseInt(message.substring(prefix.length()).trim());
+            return port > 0 && port <= 65535 ? port : -1;
+        } catch (NumberFormatException ignored) {
+            return -1;
+        }
+    }
+
+    private InetSocketAddress discoverPc() {
         DatagramSocket sock = null;
         try {
             sock = new DatagramSocket(null);
             sock.setReuseAddress(true);
             sock.bind(new InetSocketAddress(DISCOVERY_PORT));
             sock.setBroadcast(true);
-            sock.setSoTimeout(1200);
+
 
             byte[] probe = "WESTPLAY_FIND".getBytes(StandardCharsets.UTF_8);
             DatagramPacket out = new DatagramPacket(
@@ -890,15 +987,16 @@ public class MainActivity extends Activity {
             sock.send(out);
 
             byte[] buf = new byte[128];
-            long deadline = System.currentTimeMillis() + 2000;
-            while (running.get() && System.currentTimeMillis() < deadline) {
-                DatagramPacket in = new DatagramPacket(buf, buf.length);
+            long deadline = android.os.SystemClock.elapsedRealtime() + 2000;
+            DatagramPacket in = new DatagramPacket(buf, buf.length);
+            while (running.get() && Thread.currentThread()==netThread) {
+                long remaining = deadline - android.os.SystemClock.elapsedRealtime();
+                if (remaining <= 0) break;
+                sock.setSoTimeout((int)remaining);
+                in.setLength(buf.length);
                 sock.receive(in);
-                String text = new String(in.getData(), 0, in.getLength(), StandardCharsets.UTF_8).trim();
-                if (text.startsWith("WESTPLAY_TABLET:")) {
-                    String portStr = text.substring("WESTPLAY_TABLET:".length()).trim();
-                    return new String[]{in.getAddress().getHostAddress(), portStr};
-                }
+                int port = discoveryPort(new String(buf, 0, in.getLength(), StandardCharsets.UTF_8).trim());
+                if (port > 0) return new InetSocketAddress(in.getAddress(), port);
             }
         } catch (Exception ignored) {
         } finally {
@@ -926,23 +1024,26 @@ public class MainActivity extends Activity {
     }
 
     private void setWaiting(final String title, final String subtitle) {
+        Thread owner=Thread.currentThread();
+        if(owner!=netThread)return;
+        waitingRequested=true;
         ui.post(() -> {
-            if (waitingOverlay != null) {
+            if (owner==netThread && waitingOverlay != null) {
                 if(dark){dark=false;brightness();}
                 cluster.read(new byte[0]);
-                waitingTitle.setText(title);
-                waitingSubtitle.setText(subtitle);
+                waitingOverlay.update(title,subtitle);
                 waitingOverlay.setVisibility(View.VISIBLE);
             }
         });
     }
 
     private void hideWaiting() {
-        if (waitingOverlay.getVisibility() == View.VISIBLE) {
-            ui.post(() -> {
-                if (waitingOverlay != null) waitingOverlay.setVisibility(View.GONE);
-            });
-        }
+        Thread owner=Thread.currentThread();
+        if(owner!=netThread || !waitingRequested)return;
+        waitingRequested=false;
+        ui.post(()->{
+            if(owner==netThread && waitingOverlay!=null){waitingOverlay.setVisibility(View.GONE);waitingOverlay.home();}
+        });
     }
 
     private static void sleepQuiet(long ms) {
@@ -955,6 +1056,7 @@ public class MainActivity extends Activity {
     private final class CarPlaySurfaceView extends SurfaceView implements SurfaceHolder.Callback {
         private final Object bmpLock = new Object();
         private Bitmap reusableBmp = null;
+        private final BitmapFactory.Options jpegOptions = new BitmapFactory.Options();
         private Bitmap lastBmp = null;
         private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
         private final Rect srcRect = new Rect();
@@ -964,7 +1066,30 @@ public class MainActivity extends Activity {
         private volatile int viewH = 1;
 
         // Touch / gesture state
-        private boolean singleActive = false;
+        private Socket gestureSession;
+        private boolean singleActive, pressed;
+        private float downX, downY;
+        private final int slop;
+        private final Runnable delayedPress = this::beginPress;
+
+        private void beginPress() {
+            if (singleActive && !pressed) {
+                pressed = enqueueInput(gestureSession, INPUT_DOWN, toNormX(downX), toNormY(downY), (short)0);
+                if (!pressed) singleActive = false;
+            }
+        }
+
+        private void endPress(MotionEvent e) {
+            ui.removeCallbacks(delayedPress);
+            if (pressed) enqueueInput(gestureSession, INPUT_UP, toNormX(e.getX()), toNormY(e.getY()), (short)0);
+            pressed = singleActive = false;
+        }
+
+        private void clearGesture() {
+            ui.removeCallbacks(delayedPress);
+            gestureSession = null;
+            pressed = singleActive = pinchActive = false;
+        }
         private boolean pinchActive = false;
         private long lastMoveSentMs = 0;
         private float lastPinchDist = 0f;
@@ -972,6 +1097,7 @@ public class MainActivity extends Activity {
 
         CarPlaySurfaceView(Context ctx) {
             super(ctx);
+            slop = android.view.ViewConfiguration.get(ctx).getScaledTouchSlop();
             getHolder().addCallback(this);
             setFocusable(true);
             setFocusableInTouchMode(true);
@@ -1018,11 +1144,11 @@ public class MainActivity extends Activity {
         }
 
         void renderJpeg(byte[] data, int len, int pw, int ph) {
-            BitmapFactory.Options opts = new BitmapFactory.Options();
-            opts.inMutable = true;
-            opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
             Bitmap decoded;
             synchronized (bmpLock) {
+                BitmapFactory.Options opts=jpegOptions;
+                opts.inMutable=true;
+                opts.inPreferredConfig=Bitmap.Config.ARGB_8888;
                 opts.inBitmap = reusableBmp;
                 try {
                     decoded = BitmapFactory.decodeByteArray(data, 0, len, opts);
@@ -1096,21 +1222,21 @@ public class MainActivity extends Activity {
 
             if (action == MotionEvent.ACTION_DOWN) {
                 if(option("haptic"))performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                endPress(e);
+                gestureSession = activeSocket;
                 singleActive = true;
                 pinchActive = false;
                 wheelAccum = 0f;
-                float nx = toNormX(e.getX(0));
-                float ny = toNormY(e.getY(0));
-                sendInput(INPUT_DOWN, nx, ny, (short) 0);
+                downX = e.getX();
+                downY = e.getY();
+                lastMoveSentMs = 0;
+                // Allow a second finger to arrive. Taps and drags flush immediately.
+                ui.postDelayed(delayedPress, 75);
                 return true;
             }
 
             if (action == MotionEvent.ACTION_POINTER_DOWN && pointers == 2) {
-                if (singleActive) {
-                    // Release single press so pinch only zooms the map cleanly
-                    sendInput(INPUT_UP, toNormX(e.getX(0)), toNormY(e.getY(0)), (short) 0);
-                    singleActive = false;
-                }
+                endPress(e);
                 pinchActive = true;
                 lastPinchDist = pinchDistance(e);
                 wheelAccum = 0f;
@@ -1129,15 +1255,22 @@ public class MainActivity extends Activity {
                         wheelAccum -= notches * step;
                         float cx = (e.getX(0) + e.getX(1)) * 0.5f;
                         float cy = (e.getY(0) + e.getY(1)) * 0.5f;
-                        sendInput(INPUT_WHEEL, toNormX(cx), toNormY(cy), (short) notches);
+                        enqueueInput(gestureSession, INPUT_WHEEL, toNormX(cx), toNormY(cy), (short) notches);
                     }
                     return true;
                 }
                 if (singleActive && pointers == 1) {
-                    long now = System.currentTimeMillis();
+                    if (!pressed) {
+                        float dx=e.getX()-downX, dy=e.getY()-downY;
+                        if (dx*dx+dy*dy <= slop*slop) return true;
+                        ui.removeCallbacks(delayedPress);
+                        beginPress();
+                        if (!pressed) return true;
+                    }
+                    long now = android.os.SystemClock.uptimeMillis();
                     if (now - lastMoveSentMs >= 16) {
                         lastMoveSentMs = now;
-                        sendInput(INPUT_MOVE, toNormX(e.getX(0)), toNormY(e.getY(0)), (short) 0);
+                        enqueueInput(gestureSession, INPUT_MOVE, toNormX(e.getX(0)), toNormY(e.getY(0)), (short) 0);
                     }
                     return true;
                 }
@@ -1151,10 +1284,9 @@ public class MainActivity extends Activity {
             }
 
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                if (singleActive) {
-                    sendInput(INPUT_UP, toNormX(e.getX(0)), toNormY(e.getY(0)), (short) 0);
-                }
-                singleActive = false;
+                if (action == MotionEvent.ACTION_UP) beginPress();
+                endPress(e);
+                gestureSession = null;
                 pinchActive = false;
                 return true;
             }

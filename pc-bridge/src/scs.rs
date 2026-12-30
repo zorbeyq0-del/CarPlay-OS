@@ -36,8 +36,10 @@ fn read() -> Option<Sample> {
                 // v12: only the listed scalars and 64-byte UTF-8 labels cross the network.
                 let f = |n| f32::from_bits(word(n));
                 let label = |slot| {
-                    let raw: Vec<u8> = (0..64).map(|i| byte(2300usize + slot * 64usize + i))
-                        .take_while(|b| *b != 0).collect();
+                    let raw: Vec<u8> = (0..64)
+                        .map(|i| byte(2300usize + slot * 64usize + i))
+                        .take_while(|b| *b != 0)
+                        .collect();
                     String::from_utf8_lossy(&raw).into_owned()
                 };
                 let sample = Sample {
@@ -74,35 +76,49 @@ fn read() -> Option<Sample> {
 
 #[derive(Default)]
 pub struct Instruments {
-    last: Option<(u64, Instant)>,
+    last: Option<(u32, u64, Instant)>,
     active: bool,
     pub trip: Vec<u8>,
 }
 
 impl Instruments {
     pub fn merge(&mut self, game: u32, west: Option<[u8; 40]>) -> Option<[u8; 40]> {
+        self.merge_sample(game, west, read())
+    }
+
+    fn merge_sample(
+        &mut self,
+        game: u32,
+        west: Option<[u8; 40]>,
+        sample: Option<Sample>,
+    ) -> Option<[u8; 40]> {
         self.trip.clear();
-        let Some(s) = read().filter(|s| s.game == game && s.time != 0) else {
+        let Some(s) = sample.filter(|s| s.game == game && s.time != 0) else {
             self.last = None;
             self.active = false;
             return west;
         };
         match self.last {
-            Some((t, seen)) if t == s.time => {
+            Some((id, t, seen)) if id == game && t == s.time => {
                 if !self.active || seen.elapsed() > Duration::from_secs(2) {
                     self.active = false;
                     return west;
                 }
             }
             previous => {
-                self.last = Some((s.time, Instant::now()));
-                previous?;
+                self.last = Some((game, s.time, Instant::now()));
+                // Wait for a moving SCS clock without blanking valid WestPlay gauges.
+                if !matches!(previous, Some((id,t,_)) if id == game && t < s.time) {
+                    self.active = false;
+                    return west;
+                }
             }
         }
         let rpm = f32::from_bits(s.values[1]);
         let fuel = f32::from_bits(s.values[3]);
         let range = f32::from_bits(s.values[4]);
-        if !(0.0..15000.0).contains(&rpm)
+        if !f32::from_bits(s.values[0]).is_finite()
+            || !(0.0..15000.0).contains(&rpm)
             || !(0.0..100000.0).contains(&fuel)
             || !(0.0..1000000.0).contains(&range)
         {
@@ -120,8 +136,88 @@ impl Instruments {
         if !self.active {
             println!("[Gösterge] SCS v12: {rpm:.0} dev/dk | {fuel:.1} L | {range:.0} km");
         }
-        self.trip = serde_json::to_vec(&s.trip).unwrap_or_default();
+        if serde_json::to_writer(&mut self.trip, &s.trip).is_err() {
+            self.trip.clear();
+        }
         self.active = true;
         Some(data)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample(time: u64) -> Sample {
+        Sample {
+            time,
+            game: 1,
+            values: [0, 1450f32.to_bits(), 0, 200f32.to_bits(), 0, 0, 0, 0, 0],
+            switches: [0; 4],
+            trip: serde_json::json!({"to":"İzmir"}),
+        }
+    }
+
+    #[test]
+    fn preserve_westplay_until_scs_clock_advances() {
+        let mut panel = Instruments::default();
+        let west = [42; 40];
+        for _ in 0..2 {
+            assert_eq!(
+                panel.merge_sample(1, Some(west), Some(sample(1))),
+                Some(west)
+            );
+            assert!(panel.trip.is_empty());
+        }
+        let merged = panel.merge_sample(1, Some(west), Some(sample(2))).unwrap();
+        assert_eq!(&merged[4..8], &1450f32.to_be_bytes());
+        assert_eq!(&merged[20..36], &west[20..36]);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&panel.trip).unwrap()["to"],
+            "İzmir"
+        );
+        assert_eq!(panel.merge_sample(1, Some(west), None), Some(west));
+        assert!(panel.trip.is_empty());
+        assert_eq!(
+            panel.merge_sample(1, Some(west), Some(sample(3))),
+            Some(west)
+        );
+    }
+
+    #[test]
+    fn require_fresh_clock_after_game_change_or_restart() {
+        let mut panel = Instruments::default();
+        let west = Some([42; 40]);
+        panel.merge_sample(1, west, Some(sample(10)));
+        assert_ne!(panel.merge_sample(1, west, Some(sample(11))), west);
+        let mut ats = sample(12);
+        ats.game = 2;
+        assert_eq!(panel.merge_sample(2, west, Some(ats)), west);
+        assert!(panel.trip.is_empty());
+        let mut restarted = sample(1);
+        restarted.game = 2;
+        assert_eq!(panel.merge_sample(2, west, Some(restarted)), west);
+    }
+
+    #[test]
+    fn invalid_speed_does_not_overwrite_westplay() {
+        let mut panel = Instruments::default();
+        let west = Some([42; 40]);
+        panel.merge_sample(1, west, Some(sample(1)));
+        let mut bad = sample(2);
+        bad.values[0] = f32::NAN.to_bits();
+        assert_eq!(panel.merge_sample(1, west, Some(bad)), west);
+        assert!(panel.trip.is_empty());
+    }
+
+    #[test]
+    fn ignore_wrong_game_and_invalid_fuel() {
+        let mut panel = Instruments::default();
+        assert_eq!(panel.merge_sample(2, None, Some(sample(1))), None);
+        assert_eq!(panel.merge_sample(1, None, Some(sample(2))), None);
+        let mut invalid = sample(3);
+        invalid.values[3] = f32::NAN.to_bits();
+        assert_eq!(panel.merge_sample(1, None, Some(invalid)), None);
+        assert!(panel.trip.is_empty());
     }
 }
